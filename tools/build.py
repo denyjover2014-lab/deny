@@ -1,10 +1,10 @@
-"""Build iloilo-city-3d-mobility-v19.75.html from v19.74 + src/superai-v19.75.js.
-   python3 tools/build-v19.75.py <path to v19.74.html>"""
+"""Build iloilo-city-3d-mobility-v19.76.html from the v19.74 original + src/superai.js.
+   python3 tools/build.py <path to v19.74.html>"""
 import sys, os
 here = os.path.dirname(os.path.abspath(__file__)); root = os.path.dirname(here)
 src = sys.argv[1] if len(sys.argv) > 1 else os.path.join(root, 'iloilo-city-3d-mobility-v19.74.html')
 s = open(src, encoding='utf-8').read()
-mod = open(os.path.join(root, 'src', 'superai-v19.75.js'), encoding='utf-8').read()
+mod = open(os.path.join(root, 'src', 'superai.js'), encoding='utf-8').read()
 P = [
  # 1. the earthquake timeline runs on simulation time (pauses with Space and a hidden tab), not the wall clock
  ("E.t = (now - (E.t0 || now)) / 1000;", "E.t = (E.t || 0) + saiDt(dt); /* v19.75: simulation time, not the wall clock */"),
@@ -22,9 +22,9 @@ P = [
 for a, b in P:
     n = s.count(a); assert n == 1, (n, a[:70]); s = s.replace(a, b)
 # 4. the version shown in the title, the About box and saved files
-for a, b in [("<title>Iloilo City 3D Mobility v19.74 · Smooth on Low, Local AI Setup", "<title>Iloilo City 3D Mobility v19.75 · SuperAI: all schools follow the earthquake drill"),
-             ('<span id="appver">v19.74 ·', '<span id="appver">v19.75 · SuperAI minds, all-schools earthquake drill ·'),
-             ("version: 'v19.74'", "version: 'v19.75'")]:
+for a, b in [("<title>Iloilo City 3D Mobility v19.74 · Smooth on Low, Local AI Setup", "<title>Iloilo City 3D Mobility v19.76 · SuperAI: schools, responders and hospitals in a real earthquake"),
+             ('<span id="appver">v19.74 ·', '<span id="appver">v19.76 · SuperAI: real-earthquake response, realistic crossing lab ·'),
+             ("version: 'v19.74'", "version: 'v19.76'")]:
     assert s.count(a) == 1, a; s = s.replace(a, b)
-open(os.path.join(root, 'iloilo-city-3d-mobility-v19.75.html'), 'w', encoding='utf-8').write(s)
+open(os.path.join(root, 'iloilo-city-3d-mobility-v19.76.html'), 'w', encoding='utf-8').write(s)
 print('built', len(s), 'bytes')
