@@ -1,4 +1,4 @@
-"""Build iloilo-city-3d-mobility-v19.77.html from the v19.74 original + src/superai.js.
+"""Build iloilo-city-3d-mobility-v19.78.html from the v19.74 original + src/superai.js.
    python3 tools/build.py <path to v19.74.html>"""
 import sys, os
 here = os.path.dirname(os.path.abspath(__file__)); root = os.path.dirname(here)
@@ -22,9 +22,9 @@ P = [
 for a, b in P:
     n = s.count(a); assert n == 1, (n, a[:70]); s = s.replace(a, b)
 # 4. the version shown in the title, the About box and saved files
-for a, b in [("<title>Iloilo City 3D Mobility v19.74 · Smooth on Low, Local AI Setup", "<title>Iloilo City 3D Mobility v19.77 · SuperAI: real-earthquake response with Air Force and Navy relief"),
+for a, b in [("<title>Iloilo City 3D Mobility v19.74 · Smooth on Low, Local AI Setup", "<title>Iloilo City 3D Mobility v19.78 · SuperAI: 3-tier cognitive engine (minds, verifier, LLM or rule commander)"),
              ('<span id="appver">v19.74 ·', '<span id="appver">v19.77 · SuperAI: real-earthquake response, Air Force & Navy relief, realistic crossing lab ·'),
-             ("version: 'v19.74'", "version: 'v19.77'")]:
+             ("version: 'v19.74'", "version: 'v19.78'")]:
     assert s.count(a) == 1, a; s = s.replace(a, b)
-open(os.path.join(root, 'iloilo-city-3d-mobility-v19.77.html'), 'w', encoding='utf-8').write(s)
+open(os.path.join(root, 'iloilo-city-3d-mobility-v19.78.html'), 'w', encoding='utf-8').write(s)
 print('built', len(s), 'bytes')

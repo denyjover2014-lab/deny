@@ -300,6 +300,22 @@ const SuperAI = (() => {
       const ops = run11(mkEnv({ need: true }), 900, (A, env, t) => { if (t > 60) env.wharfOk = true; }), ship2 = ops.A.units.find(u => u.kind === 'ship'), dest = ops.A.units.filter(u => u.kind === 'heli').flatMap(u => u.history.filter(h => h.chose === 'MEDEVAC').map(h => h.why));
       const opsOk = ops.A.flown === 12 && ops.shared === 0 && ship2.st === 'RELIEF_HUB' && dest.some(w => w.indexOf('H1') >= 0) && dest.some(w => /Navy ship|airport/.test(w)) && ops.A.lz.every(z => z.waiting === 0);
       ok('T11 Air Force and Navy: humanitarian support', waitOk && rainOk && tsuOk && opsOk, 'before the request: ' + (waitOk ? 'all on standby' : 'moved!') + ' · heavy rain: ' + rain.A.flown + ' flown (grounded) · tsunami warning: ship ' + ship.st.toLowerCase() + ', once lifted: ' + lifted.st.toLowerCase() + ' · operations: ' + ops.A.flown + '/12 patients flown, LZ shared ' + ops.shared + ' times, ship ' + ship2.st.toLowerCase() + ', after H1 filled: ' + (dest.find(w => /Navy ship|airport/.test(w)) || 'none').slice(0, 60)); }
+    // T12 Tier 3 commander and the Tier 2 verifier (no network: the built-in commander and hostile directives)
+    { const W = { v: 1, simMin: 140, mode: 'real', hazards: { quake: { M: 7.2, mmiMax: 8, shaking: false }, tsunamiWarning: true, rainMmH: 10, tideM: 1.4, flooded: ['lz_molo_plaza', 'pump_calajunan'], bridgesClosed: true, collapses: 30 },
+        traffic: { cordonVolPct: 100, gates: ['ungka:1', 'tagbak:1'] }, schools: { onCampus: 5000, accounted: 4900, missing: 3, phases: { HANDOVER: 40 }, flooded: [] }, health: { hospitals: ['WVMC:SURGE_CAPACITY:over'] },
+        drainage: { pumps: ['calajunan:off', 'mariaclara:off', 'monica:pending', 'muelle:on'] }, resources: { ems: { ambulance: 3, fire: 1 }, afp: { requested: true, helisReady: 2, ship: 'AT_SEA' }, lz: ['lz_freedom_grandstand:40', 'lz_molo_plaza:90', 'lz_jaro_plaza:60:leased'] }, recalled: [],
+        catalog: { gates: ['ungka', 'tagbak'], pumps: ['calajunan', 'mariaclara', 'monica', 'muelle'], lz: ['lz_freedom_grandstand', 'lz_molo_plaza', 'lz_jaro_plaza'], schools: ['ALL', 'sch_1'], hospitals: ['WVMC'], coast: ['coast'], port: ['port'], puvLoops: ['ALL'] } };
+      const D = (action, targetId, parameter, evidence) => ({ domain: CMD_ACTIONS[action] || 'traffic', action, targetId, parameter, reason: 'test', evidence: evidence || ['hazards'], confidence: 'high' });
+      const bad = [D('activate_counterflow', 'Ungka_Flyover_NB', ''), D('assign_heli_lz', 'lz_molo_plaza', 'priority'), D('throttle_cordon', 'ungka', '1.7'), D('throttle_cordon', 'Tagbak_cordon', '0.5'), D('boost_pump_station', 'monica', 'on'), D('boost_pump_station', 'calajunan', 'on'),
+        D('deploy_navy_shore_point', 'port', ''), D('dispatch_ems', 'lz_freedom_grandstand', '9'), D('broadcast_evac_advisory', 'coast', 'Go inland', ['hazards.alienInvasion']), Object.assign(D('throttle_cordon', 'ungka', '0.5'), { domain: 'ems' })];
+      const vb = cmdVerify(bad.slice(0, 5), W).concat(cmdVerify(bad.slice(5), W)), allRejected = vb.every(v => !v.ok) && !vb.some(v => /More than 8/.test(v.why));
+      const good = [D('assign_heli_lz', 'lz_freedom_grandstand', 'priority', ['resources.lz']), D('boost_pump_station', 'mariaclara', 'on', ['drainage.pumps']), D('throttle_cordon', 'ungka', '0.5', ['traffic.gates']), D('dispatch_ems', 'lz_freedom_grandstand', '2', ['resources.ems'])], vg = cmdVerify(good, W), allPassed = vg.every(v => v.ok);
+      const dupe = cmdVerify([D('dispatch_ems', 'lz_freedom_grandstand', '3', ['resources.ems']), D('dispatch_ems', 'WVMC', '2', ['resources.ems'])], W), budget = dupe[0].ok && !dupe[1].ok;
+      const plan = cmdRules(W), planOk = cmdValid(plan) && cmdVerify(plan.directives, W).every(v => v.ok) && plan.directives.length >= 3 && plan.directives.length <= 6 && plan.directives[0].action === 'broadcast_evac_advisory' && !plan.directives.some(d => d.action === 'deploy_navy_shore_point' || d.targetId === 'calajunan');
+      const W2 = JSON.parse(JSON.stringify(W)); W2.hazards.flooded.push('lz_freedom_grandstand'); const stale = !cmdVerify([D('assign_heli_lz', 'lz_freedom_grandstand', 'priority', ['resources.lz'])], W2)[0].ok;
+      const strict = (function chk(sc) { if (sc.type === 'object') { if (sc.additionalProperties !== false) return false; const ks = Object.keys(sc.properties); if (ks.length !== sc.required.length || ks.some(k => sc.required.indexOf(k) < 0)) return false; return ks.every(k => chk(sc.properties[k])); } if (sc.type === 'array') return chk(sc.items); return true; })(CMD_SCHEMA);
+      const garbage = !cmdValid({ situationAssessment: 'x', priority: 'panic', directives: [], verificationNotes: '' }) && !cmdValid({ directives: [] }) && !cmdValid(null);
+      ok('T12 commander and verifier', allRejected && allPassed && budget && planOk && stale && strict && garbage, vb.length + ' hostile directives rejected (' + vb.map(v => v.why.split(':')[0].split(' ').slice(0, 3).join(' ')).join(' · ') + ') · ' + vg.length + ' grounded ones passed · EMS budget enforced · built-in plan: ' + plan.directives.map(d => d.action).join(', ') + ' · a landing zone that flooded meanwhile is refused · schema strict-mode clean'); }
     const passed = R.filter(r => r.pass).length; if (verbose !== false) { try { console.table(R); } catch (e) { } console.log('SuperAI tests: ' + passed + '/' + R.length + ' passed'); }
     return { passed, total: R.length, results: R }; }
 
@@ -308,7 +324,7 @@ const SuperAI = (() => {
      ================================================================================================== */
   const SCH = { drill: true, mode: 'real', on: false, list: [], log: [], cdrrmo: { history: [], reports: 0 }, prevEq: 0, linked: null, startedAt: 0, lastTick: -1 };
   const PH = { DCH: ['Drop, cover, hold', '#c92a2a'], AFTER: ['Aftershock: drop, cover, hold', '#c92a2a'], CHECK: ['Teachers check the way out', '#e8590c'], EVAC: ['Evacuating to the open area', '#f08c00'], HEAD: ['Head count', '#fab005'], SEARCH: ['Searching for missing learners', '#c92a2a'],
-    RESUME: ['Classes resume after the check', '#2b8a3e'], INSPECT: ['Outside: buildings being inspected', '#1971c2'], RETURN: ['Back in class (inspected)', '#2b8a3e'], HANDOVER: ['Suspended: handing over to fetchers', '#5f3dc4'], INLAND: ['Moving inland (tsunami risk)', '#862e9c'], CLOSED: ['Campus closed: building damage', '#212529'], EMPTY: ['No classes in session: building check', '#868e96'], DEBRIEF: ['Drill over: debrief, back to class', '#2b8a3e'] };
+    RESUME: ['Classes resume after the check', '#2b8a3e'], INSPECT: ['Outside: buildings being inspected', '#1971c2'], RETURN: ['Back in class (inspected)', '#2b8a3e'], HANDOVER: ['Suspended: handing over to fetchers', '#5f3dc4'], INLAND: ['Moving inland (tsunami risk)', '#862e9c'], CLOSED: ['Campus closed: building damage', '#212529'], EMPTY: ['No classes in session: building check', '#868e96'], HOLD: ['Holding learners at school (city order)', '#0b7285'], DEBRIEF: ['Drill over: debrief, back to class', '#2b8a3e'] };
   function inSession(h, lv) { return lv === 'T' ? h >= 7 && h < 20.5 : h >= 6.8 && h < 16.8; }
   function schoolsStart() { const E = DS.eq; let pts = []; try { pts = sc67Pts(); } catch (e) { return; } const h = ((typeof SIM !== 'undefined' ? SIM.t : 9 * 3600) / 3600) % 24;
     SCH.on = true; SCH.log = []; SCH.cdrrmo = { history: [], reports: 0, missing: 0 }; SCH.startedAt = E.t || 0; SCH.lastTick = -1; SCH.prevEq = SC67.hz.eq; const seed = Math.round((E.M || 6) * 1000) ^ Math.round((E.ep ? E.ep[0] : 0)) ^ 197401;
@@ -347,6 +363,7 @@ const SuperAI = (() => {
       else if (x.miss > x.found && x.dmg < 3 && m < 1 + x.evacMin + x.headMin + 10) { ph = 'SEARCH'; why = x.miss - x.found + ' not yet accounted for: teachers and the school safety team search'; }
       else if (x.dmg >= 3) { ph = 'CLOSED'; why = 'The main school building collapsed: campus closed, USAR requested'; }
       else if (x.coast && x.Ir >= 7 && E.off) { ph = 'INLAND'; why = 'Strong offshore quake near the shore: everyone walks inland to high ground'; }
+      else if (SCH.holdUntil > m && x.Ir >= 4) { ph = 'HOLD'; why = 'City order: learners stay at school until minute ' + Math.round(SCH.holdUntil) + ' because the streets are not safe; parents are told by text'; }
       else if (x.Ir >= 5) { ph = 'HANDOVER'; why = 'Intensity V or more: classes suspended; learners signed out to fetchers at the gate'; }
       else { ph = m < 1 + x.evacMin + x.headMin + 30 ? 'INSPECT' : 'RETURN'; why = ph === 'INSPECT' ? 'Intensity IV: outside until the buildings are checked' : 'Buildings checked: back to class'; }
       // the counts follow the phase
@@ -396,6 +413,7 @@ const SuperAI = (() => {
       if (c.shaking) return R('STOP_SAFELY', 'Ambulances stop at the side, away from bridges and wires');
       if (!c.heard('DISPATCH') && c.Imax >= 5) return R('STAND_BY', 'Crews check in and wait for the operations center to send them where the worst is');
       if (c.Imax < 5) return R('NORMAL_CALLS', 'Light shaking: normal 911 calls');
+      if (c.heard('EMS_TASKED') && c.m < 240) return R('TASKED_BY_EOC', 'The operations center sent units to the open space with the most critical patients; triage there, the worst first' + (c.allFull ? ', most treated in field tents' : ''));
       if (c.allFull) return R('FIELD_TRIAGE', 'Every hospital is full: casualties triaged at collection points near the collapses; only the critical go to hospital, the rest are treated in field tents' + (c.heard('BRIDGES_CLOSED') && !c.heard('BRIDGES_REOPENED') ? '; routes avoid the closed bridges' : ''));
       const open = c.hosp.filter(h => h.st === 'MASS_CASUALTY_CODE').map(h => h.s), shut = c.hosp.filter(h => h.st === 'EVACUATE_PATIENTS' || h.st === 'DIVERT').map(h => h.s);
       return R('TRIAGE_AND_TRANSPORT', 'Triage at the collapse sites; the worst first to ' + (open.slice(0, 3).join(', ') || 'the nearest hospital') + (shut.length ? '; not to ' + shut.join(', ') + ' (full or evacuating)' : '') + (c.heard('BRIDGES_CLOSED') ? '; routes avoid the closed bridges' : '')); } },
@@ -443,9 +461,11 @@ const SuperAI = (() => {
       if (c.shaking) return R('PULL_OVER', 'Slow down and stop at the side, away from bridges, flyovers, posts and wires; stay inside');
       if (tsuOn(c) && c.m < 60) return R('DRIVE_INLAND', 'Away from the shore; never toward the coast to look');
       if (c.heard('BRIDGES_CLOSED') && !c.heard('BRIDGES_REOPENED')) return R('AVOID_BRIDGES', 'Bridges closed for inspection: stay on this side, give way to ambulances and fire trucks; jeepneys drop passengers at the open spaces');
+      if (c.heard('PUV_REROUTE')) return R('FOLLOW_REROUTE', 'Jeepneys follow the city\'s rerouted loops around closed bridges and flooded streets');
       return R('DRIVE_SLOWLY', 'Slowly, around debris; keep emergency lanes clear; no sightseeing near collapses'); } },
     { id: 'residents', ic: '🏠', n: 'Families and workers', grp: 'Residents', f: c => {
       if (c.shaking) return R('DROP_COVER_HOLD', 'Drop, cover and hold where they are');
+      if (c.heard('EVAC_ADVISORY') && c.m < 240) return R('FOLLOW_CITY_ADVISORY', 'City advisory heard on radio and by text: moving as told, away from the coast and flooded streets');
       if (c.m < 30) return R('GO_TO_OPEN_SPACES', 'Out to the designated open spaces; check for gas leaks; do not re-enter cracked houses' + (c.heard('TSUNAMI_EVAC') ? '; coast: inland now' : ''));
       return c.heard('OPEN_CENTRES') ? R('TO_EVACUATION_CENTRES', 'Families whose houses are unsafe go to the evacuation centres; the rest stay near home and listen to the radio') : R('WAIT_AND_LISTEN', 'Radio and the city\'s page for instructions'); } } ];
   function hospEval(h, c) { // one hospital, by the intensity and damage where it stands and the casualties it can expect
@@ -473,7 +493,7 @@ const SuperAI = (() => {
     if (!RES.on) return; const E = DS.eq; let H = []; try { H = CZ_HOSP; } catch (e) { }
     for (const h of H) { const p = h.p || llToLocal(h.ll[0], h.ll[1]), I = dsI(p[0], p[1]), dmg = ownDamage(E, p[0], p[1], 40);
       RES.hosp.push({ s: h.s, n: h.n, beds: h.beds, x: p[0], z: p[1], I, roman: dsRoman(I), dmg, st: '', history: [], last: null }); } }
-  function respTick(dt) { if (!RES.on || !DS.eq.on) return; const c = respCtx(), outs = respEvalAll(c); try { aidTick(c, dt || 0); } catch (e) { if ((aidTick.err = (aidTick.err || 0) + 1) < 3) console.warn('v19.77 air and sea support', e); }
+  function respTick(dt) { if (!RES.on || !DS.eq.on) return; const c = respCtx(), outs = respEvalAll(c); try { cmdTick(); } catch (e) { if ((cmdTick.err = (cmdTick.err || 0) + 1) < 3) console.warn('v19.78 commander', e); } try { aidTick(c, dt || 0); } catch (e) { if ((aidTick.err = (aidTick.err || 0) + 1) < 3) console.warn('v19.77 air and sea support', e); }
     for (const [id, r] of outs) { const mind = id.startsWith('h:') ? RES.hosp.find(h => 'h:' + h.s === id) : RES.minds.find(q => q.id === id); if (!mind) continue; const heard = RES.bus.filter(b => b.from !== (mind.id || mind.s)).slice(-4).map(b => b.from + ':' + b.intent);
       if (mind.act !== r.act) { mind.act = r.act; mind.why = r.why; decideSch(mind, ['intensity ' + c.romanMax + ' (city max)', 'minute ' + Math.round(c.m)], heard, r.act, r.why); if (!c.shaking && !id.startsWith('h:')) RES.log.unshift({ t: Math.round(DS.eq.t), m: Math.round(c.m), txt: (mind.ic || '') + ' ' + mind.n.split(' · ')[0] + ': ' + r.act.replace(/_/g, ' ').toLowerCase() }); if (RES.log.length > 40) RES.log.length = 40; } else mind.why = r.why; } }
   /* ==================================================================================================
@@ -498,7 +518,7 @@ const SuperAI = (() => {
         if (!A.requested) { aidRec(A, u, 'STAND_BY', 'On standby at the base: the military moves only when the civil authority asks'); continue; }
         if (heavy && (u.st === 'AT_BASE' || u.st === 'LZ_REQUEST')) { if (u.lzI >= 0) { A.lz[u.lzI].lease = null; u.lzI = -1; } u.st = 'AT_BASE'; aidRec(A, u, 'GROUNDED_WEATHER', 'Heavy rain (' + Math.round(wx) + ' mm/h): too little visibility to land in the city; waiting it out', sv); continue; }
         if (u.st === 'AT_BASE') { if (u.sorties >= 3) { u.wait += dt; aidRec(A, u, 'REFUEL', 'Three runs flown: refuelling and crew rest'); if (u.wait < 20) continue; u.sorties = 0; u.wait = 0; }
-          const lz = A.lz.filter(z => !z.lease && z.waiting > 0).sort((a, b) => b.waiting - a.waiting)[0]; if (!lz) { aidRec(A, u, 'STAND_BY', 'No landing zone has patients waiting'); continue; }
+          const lz = A.lz.filter(z => !z.lease && z.waiting > 0).sort((a, b) => (b.prio || 0) - (a.prio || 0) || b.waiting - a.waiting)[0]; if (!lz) { aidRec(A, u, 'STAND_BY', 'No landing zone has patients waiting'); continue; }
           lz.lease = { holder: u.id, granted: false, t: A.t }; u.lzI = lz.i; u.st = 'LZ_REQUEST'; aidRec(A, u, 'REQUEST_LANDING_ZONE', 'Asks the police to clear ' + lz.n + ' (' + lz.waiting + ' patients waiting); one helicopter per landing zone', [lz.n + ' ' + lz.waiting + ' waiting'], ['ocd:AFP_REQUEST']); continue; }
         if (u.st === 'LZ_REQUEST') { const lz = A.lz[u.lzI]; if (A.t - lz.lease.t < 6) { aidRec(A, u, 'WAIT_FOR_CLEAR_LZ', 'Police and barangay are moving evacuees back 50 m from ' + lz.n + ' (rotor wash)'); continue; }
           lz.lease.granted = true; aidFly(u, [lz.x, lz.z], 120); u.st = 'FLY_TO_LZ'; aidRec(A, u, 'FLY_TO_LZ', lz.n + ' cleared and leased to this helicopter: flying in', [], ['pnp:LZ_CLEAR']); continue; }
@@ -621,6 +641,157 @@ const SuperAI = (() => {
   /* ==================================================================================================
      THE PANEL: all schools · the crossing lab with its inspector · the tests
      ================================================================================================== */
+  /* ==================================================================================================
+     TIER 3 · THE COMMANDER (v19.78). A slow, asynchronous planner over the fast minds:
+       Tier 1  the minds (10 Hz): people, drivers, hospitals, schools, responders, Air Force and Navy
+       Tier 2  the verifier (deterministic): checks every directive against the live world before it acts
+       Tier 3  the commander (every ~30 scenario minutes or on a new hazard): Claude, ChatGPT, a local model
+               or the built-in rule commander, all answering one strict schema
+     Directives are advice to the minds, never puppetry: a helicopter still needs its landing-zone lease,
+     weather still grounds it, a hospital still diverts when full. The commander can only change what the
+     verifier lets through, and every change can be undone.
+     ================================================================================================== */
+  const CMD_ACTIONS = { throttle_cordon: 'traffic', reroute_puv_loop: 'traffic', activate_counterflow: 'traffic', broadcast_evac_advisory: 'npc_advisory', hold_students_in_place: 'npc_advisory',
+    dispatch_ems: 'ems', assign_heli_lz: 'afp_relief', deploy_navy_shore_point: 'afp_relief', boost_pump_station: 'drainage' };
+  const CMD_HIGH = { broadcast_evac_advisory: 1, hold_students_in_place: 1, activate_counterflow: 1 };   // always need a person's click
+  const CMD_SCHEMA = { type: 'object', additionalProperties: false, required: ['situationAssessment', 'priority', 'directives', 'verificationNotes'],
+    properties: { situationAssessment: { type: 'string' }, priority: { type: 'string', enum: ['traffic', 'crowd_safety', 'disaster_rescue', 'multi_crisis'] },
+      directives: { type: 'array', items: { type: 'object', additionalProperties: false, required: ['domain', 'action', 'targetId', 'parameter', 'reason', 'evidence', 'confidence'],
+        properties: { domain: { type: 'string', enum: ['traffic', 'npc_advisory', 'ems', 'afp_relief', 'drainage'] }, action: { type: 'string', enum: Object.keys(CMD_ACTIONS) }, targetId: { type: 'string' }, parameter: { type: 'string' }, reason: { type: 'string' },
+          evidence: { type: 'array', items: { type: 'string' } }, confidence: { type: 'string', enum: ['low', 'medium', 'high'] } } } },
+      verificationNotes: { type: 'string' } } };
+  const CMD_SYSTEM = 'You are the planning cell of the Iloilo City emergency operations center, working inside a disaster simulator. You receive a compact JSON snapshot of the simulated city. '
+    + 'Return directives that reduce harm in the next 30 minutes. Rules: use only ids listed in snapshot.catalog for targetId; cite in evidence the snapshot paths (dot paths such as "hazards.flooded" or "health.hospitals") that justify each directive; '
+    + 'prefer few, high-value directives (at most 6); never route anyone, land a helicopter or send a ship into flooded, damaged or tsunami-warned places; the Air Force and Navy act only after resources.afp.requested is true; '
+    + 'parameter formats: throttle_cordon "0.0".."1.0" (share of normal inflow kept); dispatch_ems a whole number of units; boost_pump_station "on"; assign_heli_lz "priority"; hold_students_in_place minutes "15".."240"; broadcast_evac_advisory a short message under 140 characters; others "". '
+    + 'If nothing should change, return an empty directives list and say why in situationAssessment. A deterministic verifier will reject anything unsafe, ungrounded or outside the catalog.';
+  const CMD = { mode: 'advise', provider: 'rules', model: { claude: 'claude-opus-5-5', openai: '', ollama: 'llama3.1' }, endpoint: 'http://localhost:11434', everyMin: 30, ver: 0, inflight: false, last: null, lastMin: -1e9, lastFp: '', log: [], undo: [], pending: [], mem: null, err: '' };
+  function cmdKey() { try { return sessionStorage.getItem('sai-cmd-key-' + CMD.provider) || ''; } catch (e) { return ''; } }   // the key lives only for this browser tab
+  function cmdSetKey(v) { try { if (v) sessionStorage.setItem('sai-cmd-key-' + CMD.provider, v); else sessionStorage.removeItem('sai-cmd-key-' + CMD.provider); } catch (e) { } }
+  /* ---- the snapshot: what Tier 3 may know, compact and grounded (every id it may use is in catalog) */
+  function cmdWorld() { const E = DS.eq, depth = (x, z) => { try { return WX.F > 0.0005 ? wxD(x, z) : 0; } catch (e) { return 0; } }, r1 = v => Math.round(v * 10) / 10;
+    const lz = AID.A ? AID.A.lz.map(z => ({ id: 'lz_' + z.n.toLowerCase().replace(/[^a-z]+/g, '_').replace(/_+$/, ''), n: z.n, waiting: z.waiting, lease: z.lease ? z.lease.holder : null, depthM: r1(depth(z.x, z.z)), ref: z })) : [];
+    let pumps = []; try { pumps = DRN_PS.map(q => ({ id: q[0], on: !!drnOn(q), pending: q[4] !== 'running', depthM: r1(depth(q[5], q[6])) })); } catch (e) { }
+    let gates = []; try { gates = PV_GATES.map(g => ({ id: g.id, share: Math.round((PV.set.shares[g.id] || 0) * 100) / 100, k: CMD.gateK && CMD.gateK[g.id] != null ? CMD.gateK[g.id] : 1 })); } catch (e) { }
+    let ems = { ambulance: 0, fire: 0 }; try { for (const u of EMS.units) if (u.st === 'avail') { if (/fire|bfp/i.test((u.K && (u.K.short || u.K.n)) || '')) ems.fire++; else ems.ambulance++; } } catch (e) { }
+    const eng = RES.minds.find(q => q.id === 'eng'), bridgesClosed = !!(eng && /CLOSE_BRIDGES/.test(eng.act)), heard = new Set(RES.bus.map(b => b.intent)), tsunamiWarning = (heard.has('TSUNAMI_WARNING') || heard.has('TSUNAMI_EVAC')) && !heard.has('TSUNAMI_LIFTED');
+    const ship = AID.A && AID.A.units.find(u => u.kind === 'ship'), helis = AID.A ? AID.A.units.filter(u => u.kind === 'heli') : [];
+    const sch = { onCampus: 0, accounted: 0, missing: 0, phases: {}, flooded: [] }; for (const x of SCH.list) { sch.onCampus += x.present; sch.accounted += x.accounted; sch.missing += Math.max(0, x.miss - x.found); sch.phases[x.phase] = (sch.phases[x.phase] || 0) + 1; if (depth(x.x, x.z) > 0.3) sch.flooded.push('sch_' + x.i); }
+    const W = { v: CMD.ver, simMin: Math.round(dsMin(E)), mode: SCH.mode,
+      hazards: { quake: { M: E.M, mmiMax: SCH.list.length ? r1(Math.max(...SCH.list.map(x => x.I))) : 0, shaking: E.t < E.dur }, tsunamiWarning, rainMmH: Math.round((WX && WX.rain) || 0), tideM: (() => { try { return TD.on ? r1(tdL()) : null; } catch (e) { return null; } })(),
+        flooded: lz.filter(z => z.depthM > 0.3).map(z => z.id).concat(pumps.filter(p => p.depthM > 0.3).map(p => 'pump_' + p.id)), bridgesClosed, collapses: (E.res && E.res.n && E.res.n[3]) || 0 },
+      traffic: { cordonVolPct: (() => { try { return Math.round(PV.set.vol); } catch (e) { return null; } })(), gates: gates.map(g => g.id + ':' + g.k) },
+      schools: { onCampus: sch.onCampus, accounted: sch.accounted, missing: sch.missing, phases: sch.phases, flooded: sch.flooded.slice(0, 8) },
+      health: { hospitals: RES.hosp.map(h => h.s + ':' + h.st + (h.load > h.free ? ':over' : '')) },
+      drainage: { pumps: pumps.map(p => p.id + ':' + (p.pending ? 'pending' : p.on ? 'on' : 'off')) },
+      resources: { ems, afp: { requested: !!(AID.A && AID.A.requested), helisReady: helis.filter(u => u.st === 'AT_BASE').length, ship: ship ? ship.st : null }, lz: lz.map(z => z.id + ':' + z.waiting + (z.lease ? ':leased' : '')) },
+      recalled: cmdRecall(),
+      catalog: { gates: gates.map(g => g.id), pumps: pumps.map(p => p.id), lz: lz.map(z => z.id), schools: ['ALL'].concat(SCH.list.map(x => 'sch_' + x.i)), hospitals: RES.hosp.map(h => h.s), coast: ['coast'], port: ['port'], puvLoops: ['ALL'] } };
+    Object.defineProperty(W, '_ref', { value: { lz, pumps, gates } }); return W; }
+  function cmdSize(W) { return JSON.stringify(W).length; }   // about four characters a token
+  function cmdCompact(W) { const out = JSON.parse(JSON.stringify(W)); if (cmdSize(out) > 3600) { out.catalog.schools = ['ALL'].concat(out.schools.flooded); } if (cmdSize(out) > 3600) out.recalled = out.recalled.slice(0, 1); return out; }   // ~800 tokens
+  /* ---- Tier 2: the verifier (pure; tests call it with synthetic worlds) */
+  function cmdPath(W, p) { return String(p).split('.').reduce((o, k) => o == null ? undefined : o[k], W); }
+  function cmdVerify(dirs, W) { const out = [], seen = new Set(); let emsLeft = (W.resources.ems.ambulance || 0) + (W.resources.ems.fire || 0); const flooded = new Set(W.hazards.flooded || []);
+    for (const d of (dirs || []).slice(0, 8)) { const no = r => { out.push({ d, ok: false, why: r }); };
+      if (!d || !CMD_ACTIONS[d.action]) { no('Unknown action'); continue; }
+      if (CMD_ACTIONS[d.action] !== d.domain) { no('Domain ' + d.domain + ' does not own ' + d.action); continue; }
+      const key = d.action + '|' + d.targetId; if (seen.has(key)) { no('Duplicate of an earlier directive'); continue; } seen.add(key);
+      const ev = (d.evidence || []).filter(p => cmdPath(W, p) !== undefined); if (!ev.length) { no('Ungrounded: none of its evidence paths (' + ((d.evidence || []).join(', ') || 'none') + ') exist in the snapshot'); continue; }
+      const C = W.catalog, inC = (list, id) => (C[list] || []).indexOf(id) >= 0, p = String(d.parameter || '').trim();
+      if (d.action === 'activate_counterflow') { no('Not modelled: this simulator has no counterflow lanes, so the directive could not be carried out'); continue; }
+      if (d.action === 'throttle_cordon') { if (!inC('gates', d.targetId)) { no('No cordon gate "' + d.targetId + '"'); continue; } const k = Number(p); if (!/^\d*\.?\d+$/.test(p) || !(k >= 0 && k <= 1)) { no('throttle_cordon needs 0.0–1.0'); continue; } if (k < 0.2) { no('Below 0.2 the cordon is nearly shut: ambulances and relief trucks must still get in'); continue; } }
+      if (d.action === 'boost_pump_station') { if (!inC('pumps', d.targetId)) { no('No pump station "' + d.targetId + '"'); continue; } const ps = (W.drainage.pumps || []).find(s => s.split(':')[0] === d.targetId) || ''; if (/pending/.test(ps)) { no(d.targetId + ' is not yet handed over: it cannot be run'); continue; } if (/:on$/.test(ps)) { no(d.targetId + ' is already running'); continue; } if (flooded.has('pump_' + d.targetId)) { no(d.targetId + ' is itself under water: crews cannot reach it safely'); continue; } }
+      if (d.action === 'assign_heli_lz') { if (!inC('lz', d.targetId)) { no('No landing zone "' + d.targetId + '"'); continue; } if (!W.resources.afp.requested) { no('The Air Force acts only after OCD Region 6 asks: not requested yet'); continue; } if (flooded.has(d.targetId)) { no(d.targetId + ' is flooded: unsafe landing zone'); continue; } if (W.hazards.rainMmH >= 15) { no('Heavy rain: helicopters are grounded'); continue; } }
+      if (d.action === 'deploy_navy_shore_point') { if (!inC('port', d.targetId)) { no('Only the port has a berth for the ship in this simulator'); continue; } if (!W.resources.afp.requested) { no('The Navy acts only after OCD Region 6 asks: not requested yet'); continue; } if (W.hazards.tsunamiWarning) { no('Tsunami warning: the ship stays in deep water'); continue; } }
+      if (d.action === 'dispatch_ems') { if (!inC('lz', d.targetId) && !inC('hospitals', d.targetId)) { no('No landing zone or hospital "' + d.targetId + '"'); continue; } const n = Number(p); if (!/^\d+$/.test(p) || n < 1) { no('dispatch_ems needs a whole number of units'); continue; } if (n > emsLeft) { no('Only ' + emsLeft + ' units are free'); continue; } emsLeft -= n; }
+      if (d.action === 'hold_students_in_place') { if (!inC('schools', d.targetId)) { no('No school "' + d.targetId + '"'); continue; } const n = Number(p); if (!/^\d+$/.test(p) || n < 15 || n > 240) { no('hold_students_in_place needs 15–240 minutes'); continue; } if (!W.schools.onCampus) { no('No learners on campus'); continue; } }
+      if (d.action === 'broadcast_evac_advisory') { if (!inC('coast', d.targetId) && !inC('lz', d.targetId) && !inC('schools', d.targetId)) { no('No place "' + d.targetId + '" to advise'); continue; } if (!p || p.length > 140 || /<|>|https?:/i.test(p)) { no('Advisory text must be plain and under 140 characters'); continue; } }
+      if (d.action === 'reroute_puv_loop' && !inC('puvLoops', d.targetId)) { no('No jeepney loop "' + d.targetId + '"'); continue; }
+      out.push({ d, ok: true, why: 'Grounded in ' + ev.join(', '), high: !!CMD_HIGH[d.action], effect: /reroute_puv_loop|dispatch_ems|deploy_navy_shore_point|broadcast_evac_advisory/.test(d.action) ? 'advisory' : 'applied' }); }
+    for (const d of (dirs || []).slice(8)) out.push({ d, ok: false, why: 'More than 8 directives in one cycle' });
+    return out; }
+  /* ---- a minimal validator for the strict schema (local models do not always obey) */
+  function cmdValid(o, s) { s = s || CMD_SCHEMA; if (s.type === 'object') { if (!o || typeof o !== 'object' || Array.isArray(o)) return false; for (const k of s.required || []) if (!(k in o)) return false; for (const k in o) { if (!s.properties[k]) return false; if (!cmdValid(o[k], s.properties[k])) return false; } return true; }
+    if (s.type === 'array') return Array.isArray(o) && o.every(v => cmdValid(v, s.items)); if (s.type === 'string') return typeof o === 'string' && (!s.enum || s.enum.indexOf(o) >= 0); return true; }
+  /* ---- Tier 3 providers. The built-in commander needs no network; the others send the snapshot (no personal data) to the endpoint you chose */
+  function cmdRules(W) { const D = [], bad = cmdBadActions(), add = (action, targetId, parameter, reason, evidence, confidence) => { if (bad.has(action)) return; D.push({ domain: CMD_ACTIONS[action], action, targetId, parameter, reason, evidence, confidence: confidence || 'medium' }); };
+    if (W.hazards.tsunamiWarning) add('broadcast_evac_advisory', 'coast', 'Tsunami warning: walk inland now, away from the strait; do not wait to see the sea.', 'Coastal barangays face the strait', ['hazards.tsunamiWarning'], 'high');   /* life safety first */
+    for (const s of W.drainage.pumps) { const [id, st] = s.split(':'); if (st === 'off' && !W.hazards.flooded.includes('pump_' + id) && (W.hazards.rainMmH >= 7.5 || W.hazards.flooded.length)) add('boost_pump_station', id, 'on', 'Rain or flooding with a pump idle', ['drainage.pumps', 'hazards.rainMmH'], 'high'); }
+    if (W.resources.afp.requested && W.hazards.rainMmH < 15) { const best = W.resources.lz.map(s => s.split(':')).filter(a => !W.hazards.flooded.includes(a[0]) && !a[2] && +a[1] > 0).sort((a, b) => b[1] - a[1])[0]; if (best) add('assign_heli_lz', best[0], 'priority', best[1] + ' critical patients wait there and it is dry', ['resources.lz', 'hazards.flooded'], 'high'); }
+    if (W.resources.afp.requested && !W.hazards.tsunamiWarning && W.resources.afp.ship === 'AT_SEA') add('deploy_navy_shore_point', 'port', '', 'No tsunami warning: bring the relief ship to the port', ['hazards.tsunamiWarning', 'resources.afp.ship'], 'medium');
+    if (W.hazards.bridgesClosed && W.mode === 'real') for (const g of ['ungka', 'tagbak']) if (W.catalog.gates.includes(g)) add('throttle_cordon', g, '0.5', 'Bridges closed: halve private inflow so ambulances keep moving', ['hazards.bridgesClosed', 'traffic.gates'], 'medium');
+    if (W.schools.onCampus && (W.hazards.flooded.length || W.hazards.bridgesClosed) && W.hazards.quake.mmiMax >= 5) add('hold_students_in_place', 'ALL', '120', 'Streets flooded or bridges shut: learners are safer at school than on the road', ['schools.onCampus', 'hazards.bridgesClosed'], 'medium');
+    const crit = W.resources.lz.map(s => s.split(':')).filter(a => +a[1] > 0 && !W.hazards.flooded.includes(a[0])).sort((a, b) => b[1] - a[1])[0], free = W.resources.ems.ambulance; if (crit && free > 0) add('dispatch_ems', crit[0], String(Math.min(free, 2)), 'Most critical patients waiting at an open space', ['resources.lz', 'resources.ems'], 'medium');
+    D.splice(6); const n = D.length; return { situationAssessment: 'Built-in commander: ' + (n ? n + ' directive' + (n > 1 ? 's' : '') + ' from the rules' + (bad.size ? ' (skipping ' + [...bad].join(', ') + ': poor past outcomes)' : '') : 'nothing to change'), priority: W.hazards.tsunamiWarning || (W.hazards.flooded.length && W.hazards.quake.mmiMax >= 6) ? 'multi_crisis' : W.resources.afp.requested ? 'disaster_rescue' : 'traffic', directives: D, verificationNotes: 'Deterministic rules; same snapshot, same plan.' }; }
+  async function cmdCall(W) { const key = cmdKey(), user = JSON.stringify(W), ctl = new AbortController(), to = setTimeout(() => ctl.abort(), 25000);
+    try {
+      if (CMD.provider === 'claude') { if (!key) throw new Error('Add a Claude API key for this tab');
+        const r = await fetch('https://api.anthropic.com/v1/messages', { method: 'POST', signal: ctl.signal, headers: { 'content-type': 'application/json', 'x-api-key': key, 'anthropic-version': '2026-10-21', 'anthropic-beta': 'server-side-fallback-2026-07-01', 'anthropic-dangerous-direct-browser-access': 'true' },
+          body: JSON.stringify({ model: CMD.model.claude || 'claude-opus-5-5', max_tokens: 4000, fallbacks: 'default', system: CMD_SYSTEM, output_config: { effort: 'low', format: { type: 'json_schema', schema: CMD_SCHEMA } }, messages: [{ role: 'user', content: user }] }) });
+        const j = await r.json(); if (!r.ok) throw new Error('Claude ' + r.status + ': ' + ((j.error && j.error.message) || ''));
+        if (j.stop_reason === 'refusal') throw new Error('Claude declined this request' + (j.stop_details && j.stop_details.category ? ' (' + j.stop_details.category + ')' : ''));
+        if (j.stop_reason === 'max_tokens') throw new Error('Claude ran out of output tokens');
+        const t = (j.content || []).find(b => b.type === 'text'); return { text: t ? t.text : '', model: j.model }; }
+      if (CMD.provider === 'openai') { if (!key) throw new Error('Add an OpenAI API key for this tab'); if (!CMD.model.openai) throw new Error('Type the OpenAI model name');
+        const r = await fetch('https://api.openai.com/v1/chat/completions', { method: 'POST', signal: ctl.signal, headers: { 'content-type': 'application/json', authorization: 'Bearer ' + key },
+          body: JSON.stringify({ model: CMD.model.openai, messages: [{ role: 'system', content: CMD_SYSTEM }, { role: 'user', content: user }], response_format: { type: 'json_schema', json_schema: { name: 'commander_response', strict: true, schema: CMD_SCHEMA } } }) });
+        const j = await r.json(); if (!r.ok) throw new Error('OpenAI ' + r.status + ': ' + ((j.error && j.error.message) || '')); const m = j.choices && j.choices[0] && j.choices[0].message; if (m && m.refusal) throw new Error('Model declined: ' + m.refusal); return { text: m ? m.content : '', model: j.model }; }
+      if (CMD.provider === 'ollama') { const r = await fetch(String(CMD.endpoint).replace(/\/+$/, '') + '/api/chat', { method: 'POST', signal: ctl.signal, headers: { 'content-type': 'application/json' },
+          body: JSON.stringify({ model: CMD.model.ollama, stream: false, format: CMD_SCHEMA, messages: [{ role: 'system', content: CMD_SYSTEM }, { role: 'user', content: user }] }) });
+        const j = await r.json(); if (!r.ok) throw new Error('Local model ' + r.status + ': ' + (j.error || '')); return { text: j.message ? j.message.content : '', model: j.model }; }
+      return { text: JSON.stringify(cmdRules(W)), model: 'built-in rules' };
+    } finally { clearTimeout(to); } }
+  async function cmdAsk(why) { if (CMD.inflight || !RES.on) return; CMD.inflight = true; CMD.err = ''; CMD.ver++; const sent = cmdCompact(cmdWorld()), t0 = performance.now(), simMin = sent.simMin; render();
+    try { const r = await cmdCall(sent); let o = null; try { o = JSON.parse(r.text); } catch (e) { throw new Error('The answer was not JSON'); } if (!cmdValid(o)) throw new Error('The answer does not match the schema');
+      const now = cmdWorld(), V = cmdVerify(o.directives, now);   // verified against the world as it is now, not as it was when asked
+      CMD.last = { o, V, provider: CMD.provider, model: r.model, ms: Math.round(performance.now() - t0), sentChars: cmdSize(sent), why, simMin, staleMin: Math.max(0, now.simMin - simMin) };
+      CMD.lastMin = now.simMin; CMD.lastFp = cmdFp(now).join(','); cmdLog('🧭 ' + (r.model || CMD.provider) + ' · ' + o.directives.length + ' directives, ' + V.filter(v => v.ok).length + ' passed the verifier (' + CMD.last.ms + ' ms)');
+      if (CMD.mode === 'auto') for (const v of V) if (v.ok && !v.high) cmdApply(v);
+    } catch (e) { CMD.err = String(e.message || e); cmdLog('⚠ ' + CMD.err); }
+    finally { CMD.inflight = false; render(); } }
+  /* ---- execution, with an undo for each change */
+  function cmdApply(v) { if (v.applied || !v.ok) return; const d = v.d, W = cmdWorld(), re = cmdVerify([d], W)[0]; if (!re.ok) { v.ok = false; v.why = 'Re-checked before acting: ' + re.why; render(); return; }   // the world may have moved since
+    const say = (k, from) => { if (!RES.bus.some(b => b.intent === k)) RES.bus.push({ intent: k, from: from || 'eoc', t: Math.round(DS.eq.t), m: Math.round(dsMin(DS.eq)) }); };
+    try {
+      if (d.action === 'throttle_cordon') { CMD.gateK = CMD.gateK || {}; const g = d.targetId, s0 = Object.assign({}, PV.set.shares), v0 = PV.set.vol, k = +d.parameter; CMD.gateK[g] = k; PV.set.shares[g] = (s0[g] || 0) * k; let t0 = 0, t1 = 0; for (const q of PV_GATES) { t0 += s0[q.id] || 0; t1 += PV.set.shares[q.id] || 0; } if (t0 > 0) PV.set.vol = v0 * t1 / t0;   // fewer cars at that gate, the rest unchanged
+        CMD.undo.push(() => { PV.set.shares = s0; PV.set.vol = v0; delete CMD.gateK[g]; }); }
+      else if (d.action === 'boost_pump_station') { const had = DRN.en[d.targetId], sc = DRN.scen; DRN.en[d.targetId] = true; if (DRN.scen === 'none') DRN.scen = 'custom'; CMD.undo.push(() => { if (had === undefined) delete DRN.en[d.targetId]; else DRN.en[d.targetId] = had; DRN.scen = sc; }); }
+      else if (d.action === 'assign_heli_lz') { const z = W._ref.lz.find(q => q.id === d.targetId); if (z) { z.ref.prio = 1; CMD.undo.push(() => { z.ref.prio = 0; }); } }
+      else if (d.action === 'deploy_navy_shore_point') { say('NAVY_TO_PORT'); }
+      else if (d.action === 'hold_students_in_place') { const until = dsMin(DS.eq) + +d.parameter; SCH.holdUntil = until; say('HOLD_STUDENTS'); CMD.undo.push(() => { SCH.holdUntil = 0; }); }
+      else if (d.action === 'broadcast_evac_advisory') { say('EVAC_ADVISORY'); toast('📣 City advisory (' + d.targetId + '): ' + d.parameter); }
+      else if (d.action === 'dispatch_ems') { say('EMS_TASKED'); }
+      else if (d.action === 'reroute_puv_loop') { say('PUV_REROUTE'); }
+      v.applied = true; cmdLog('✔ ' + d.action + ' → ' + d.targetId + (d.parameter ? ' (' + d.parameter + ')' : '')); cmdEpisodeStart(d);
+    } catch (e) { v.why = 'Could not apply: ' + e.message; v.ok = false; } render(); }
+  function cmdUndoAll() { while (CMD.undo.length) { try { CMD.undo.pop()(); } catch (e) { } } if (CMD.last) for (const v of CMD.last.V) v.applied = false; cmdLog('↩ Every commander change undone'); render(); }
+  function cmdLog(t) { CMD.log.unshift({ m: Math.round(dsMin(DS.eq)), t }); if (CMD.log.length > 30) CMD.log.length = 30; }
+  /* ---- episodic memory: what was tried, in what situation, and how it went 30 scenario minutes later */
+  function cmdFp(W) { return [W.hazards.quake.mmiMax / 10, Math.min(1, W.hazards.rainMmH / 30), Math.min(1, W.hazards.flooded.length / 6), W.hazards.bridgesClosed ? 1 : 0, W.hazards.tsunamiWarning ? 1 : 0, Math.min(1, (W.health.hospitals.filter(s => /over|SURGE|DIVERT/.test(s)).length) / Math.max(1, W.health.hospitals.length))].map(v => Math.round(v * 100) / 100); }
+  function cmdMetric(W) { return W.resources.lz.reduce((a, s) => a + (+s.split(':')[1] || 0), 0) + W.schools.missing * 5 + W.health.hospitals.filter(s => /over/.test(s)).length * 50; }   // lower is better
+  function cmdMemLoad() { if (CMD.mem) return CMD.mem; try { CMD.mem = JSON.parse(localStorage.getItem('sai-cmd-mem') || '[]'); } catch (e) { CMD.mem = []; } return CMD.mem; }
+  function cmdMemSave() { try { localStorage.setItem('sai-cmd-mem', JSON.stringify(CMD.mem.slice(-40))); } catch (e) { } }
+  function cmdEpisodeStart(d) { const W = cmdWorld(); CMD.pending.push({ at: W.simMin, fp: cmdFp(W), before: cmdMetric(W), action: d.action, target: d.targetId, M: W.hazards.quake.M }); }
+  function cmdEpisodeTick() { if (!CMD.pending.length) return; const W = cmdWorld(); for (let i = CMD.pending.length - 1; i >= 0; i--) { const e = CMD.pending[i]; if (W.simMin - e.at < 30) continue; const after = cmdMetric(W), score = e.before > 0 ? Math.round((e.before - after) / e.before * 100) / 100 : 0;
+      cmdMemLoad().push({ fp: e.fp, action: e.action, target: e.target, score, summary: 'M' + e.M.toFixed(1) + ': ' + e.action + ' ' + e.target + ' → load ' + (score >= 0 ? '−' : '+') + Math.abs(Math.round(score * 100)) + '% after 30 min' }); cmdMemSave(); CMD.pending.splice(i, 1); } }
+  function cmdRecall() { const mem = cmdMemLoad(); if (!mem.length || !SCH.list.length) return []; let fp; try { fp = cmdFp({ hazards: { quake: { mmiMax: Math.max(...SCH.list.map(x => x.I)) }, rainMmH: (WX && WX.rain) || 0, flooded: [], bridgesClosed: false, tsunamiWarning: false }, health: { hospitals: RES.hosp.map(h => h.st) } }); } catch (e) { return []; }
+    const cos = (a, b) => { let d = 0, na = 0, nb = 0; for (let i = 0; i < a.length; i++) { d += a[i] * b[i]; na += a[i] * a[i]; nb += b[i] * b[i]; } return na && nb ? d / Math.sqrt(na * nb) : 0; };
+    return mem.map(e => ({ similarity: Math.round(cos(fp, e.fp) * 100) / 100, summary: e.summary })).sort((a, b) => b.similarity - a.similarity).slice(0, 2); }
+  function cmdBadActions() { const by = {}; for (const e of cmdMemLoad()) (by[e.action] = by[e.action] || []).push(e.score); const bad = new Set(); for (const k in by) { const s = by[k]; if (s.length >= 2 && s.reduce((a, b) => a + b, 0) / s.length < -0.05) bad.add(k); } return bad; }
+  /* ---- when to think: on a new hazard picture, or every CMD.everyMin scenario minutes */
+  function cmdTick() { if (CMD.mode === 'off' || !RES.on || !SCH.on || SCH.mode !== 'real' || DS.eq.t < DS.eq.dur) return; cmdEpisodeTick(); if (CMD.inflight) return; const W = cmdWorld(), fp = cmdFp(W).join(',');
+    if (W.simMin - CMD.lastMin >= CMD.everyMin) cmdAsk('every ' + CMD.everyMin + ' min'); else if (fp !== CMD.lastFp && W.simMin - CMD.lastMin >= 5) cmdAsk('the hazard picture changed'); }
+  function cmdHtml() { const L = CMD.last, opt = (v, n, cur) => '<option value="' + v + '"' + (cur === v ? ' selected' : '') + '>' + n + '</option>', key = cmdKey();
+    let h = '<p>Tier 3 plans every ' + CMD.everyMin + ' scenario minutes (or when the hazards change) during a <b>real</b> earthquake. Tier 2 checks each directive against the live city before anything happens: ids must exist, evidence must be in the snapshot, nothing into flooded or warned places, the Air Force and Navy only after OCD asks, and only units that are free.</p>';
+    h += '<p>Brain <select data-saisel="prov">' + opt('rules', 'Built-in rules (offline)', CMD.provider) + opt('claude', 'Claude (Anthropic API)', CMD.provider) + opt('openai', 'ChatGPT (OpenAI API)', CMD.provider) + opt('ollama', 'Local model (Ollama)', CMD.provider) + '</select> · Mode <select data-saisel="mode">' + opt('off', 'Off', CMD.mode) + opt('advise', 'Advise (I approve)', CMD.mode) + opt('auto', 'Auto (low-risk only)', CMD.mode) + '</select></p>';
+    if (CMD.provider !== 'rules') h += '<p>Model <input data-saiin="model" value="' + esc(CMD.model[CMD.provider] || '') + '" placeholder="' + (CMD.provider === 'openai' ? 'model name' : '') + '" style="width:150px">' + (CMD.provider === 'ollama' ? ' at <input data-saiin="endpoint" value="' + esc(CMD.endpoint) + '" style="width:170px">' : ' Key <input type="password" data-saiin="key" placeholder="' + (key ? 'saved for this tab' : 'paste here') + '" style="width:130px"> <span class="mut">kept only in this tab (sessionStorage); the snapshot goes to ' + (CMD.provider === 'claude' ? 'api.anthropic.com' : 'api.openai.com') + '</span>') + '</p>';
+    h += '<p><button data-sai="cmdask"' + (CMD.inflight || !RES.on ? ' disabled' : '') + '>' + (CMD.inflight ? '⏳ Thinking…' : '🧭 Ask the commander now') + '</button> <button data-sai="cmdundo"' + (CMD.undo.length ? '' : ' disabled') + '>↩ Undo all (' + CMD.undo.length + ')</button>' + (RES.on ? '' : ' <span class="mut">Start a real earthquake first.</span>') + '</p>';
+    if (CMD.err) h += '<p style="color:#c92a2a">⚠ ' + esc(CMD.err) + '</p>';
+    if (L) { h += '<div class="rec"><b>' + esc(L.o.priority.replace(/_/g, ' ')) + '</b> · ' + esc(L.o.situationAssessment) + '<br><span class="mut">' + esc(L.model || L.provider) + ' · ' + L.ms + ' ms · snapshot ' + L.sentChars + ' chars (~' + Math.round(L.sentChars / 4) + ' tokens) · asked because ' + esc(L.why) + (L.staleMin ? ' · world moved ' + L.staleMin + ' min while it thought: re-verified' : '') + '</span></div>';
+      h += L.V.map((v, i) => '<div class="rec" style="border-color:' + (v.ok ? '#2b8a3e' : '#c92a2a') + '"><b>' + (v.ok ? '✓' : '✗') + ' ' + esc(v.d.action) + '</b> → ' + esc(v.d.targetId) + (v.d.parameter ? ' (' + esc(v.d.parameter) + ')' : '') + ' · ' + esc(v.d.confidence) + '<br>' + esc(v.d.reason) + '<br><span class="mut">Verifier: ' + esc(v.why) + (v.ok ? ' · ' + (v.effect === 'advisory' ? 'advice to the minds' : 'changes the simulation') + (v.high ? ' · high impact: needs your click' : '') : '') + '</span>' + (v.ok && !v.applied ? ' <button data-sai="cmdapply" data-id="' + i + '">Apply</button>' : v.applied ? ' <b style="color:#2b8a3e">applied</b>' : '') + '</div>').join(''); }
+    const mem = cmdMemLoad(); h += '<h4>Memory (' + mem.length + ' episodes)</h4>' + (mem.slice(-5).reverse().map(e => '<div class="mut">' + esc(e.summary) + '</div>').join('') || '<p class="mut">None yet: each applied directive is scored 30 scenario minutes later.</p>');
+    return h + '<h4>Log</h4>' + CMD.log.slice(0, 10).map(l => '<div class="mut">min ' + l.m + ' · ' + esc(l.t) + '</div>').join(''); }
   const UI = { el: null, tab: 'schools', open: false, t: 0, lastTest: null };
   const esc = s => String(s).replace(/[&<>"]/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;' }[c]));
   function css() { if (document.getElementById('sai75css')) return; const s = document.createElement('style'); s.id = 'sai75css';
@@ -628,7 +799,8 @@ const SuperAI = (() => {
     document.head.appendChild(s); }
   function panel(show, tab) { css(); if (tab) UI.tab = tab; UI.open = show == null ? !UI.open : !!show;
     let b = document.getElementById('sai75b'); if (!b) { b = document.createElement('button'); b.id = 'sai75b'; b.type = 'button'; b.textContent = '🧠 SuperAI'; b.title = 'SuperAI: all-schools earthquake drill, the school-crossing lab and its tests'; b.onclick = () => panel(true); document.body.appendChild(b); }
-    if (!UI.el) { UI.el = document.createElement('div'); UI.el.id = 'sai75'; UI.el.setAttribute('role', 'dialog'); UI.el.setAttribute('aria-label', 'SuperAI'); document.body.appendChild(UI.el); UI.el.addEventListener('click', onClick); }
+    if (!UI.el) { UI.el = document.createElement('div'); UI.el.id = 'sai75'; UI.el.setAttribute('role', 'dialog'); UI.el.setAttribute('aria-label', 'SuperAI'); document.body.appendChild(UI.el); UI.el.addEventListener('click', onClick);
+      UI.el.addEventListener('change', ev => { const t = ev.target; if (t.dataset.saisel === 'prov') { CMD.provider = t.value; CMD.err = ''; } else if (t.dataset.saisel === 'mode') CMD.mode = t.value; else if (t.dataset.saiin === 'key') { cmdSetKey(t.value.trim()); t.value = ''; } else if (t.dataset.saiin === 'model') CMD.model[CMD.provider] = t.value.trim(); else if (t.dataset.saiin === 'endpoint') CMD.endpoint = t.value.trim(); else return; render(); }); }
     UI.el.hidden = !UI.open; b.hidden = UI.open; render(); }
   function onClick(ev) { const t = ev.target.closest('[data-sai]'); if (!t) return; const a = t.getAttribute('data-sai'), id = t.getAttribute('data-id');
     if (a === 'x') return panel(false); if (a === 'tab') { UI.tab = id; return render(); }
@@ -636,6 +808,7 @@ const SuperAI = (() => {
     if (a === 'campus') { const t2 = controls.target, near = SCH.list.slice().sort((p, q) => Math.hypot(p.x - t2.x, p.z - t2.z) - Math.hypot(q.x - t2.x, q.z - t2.z))[0]; if (near) campusLink(near.i); return render(); }
     if (a === 'quake') { try { dsInit(); dsOpen('eq'); dsAct('eqgo'); } catch (e) { console.warn(e); } return; }
     if (a === 'lab') return labStart(id || LAB.scen); if (a === 'labx') return labStop(); if (a === 'sel') { LAB.sel = id; return render(); }
+    if (a === 'cmdask') { cmdAsk('you asked'); return; } if (a === 'cmdundo') return cmdUndoAll(); if (a === 'cmdapply') { const v = CMD.last && CMD.last.V[+id]; if (v) cmdApply(v); return; }
     if (a === 'mode') { SCH.mode = id; if (SCH.on) schoolsStart(); UI.tab = id === 'real' ? 'resp' : 'schools'; return render(); }
     if (a === 'drillmode') { SCH.drill = !SCH.drill; if (SCH.on) schoolsStart(); return render(); }
     if (a === 'test') { UI.lastTest = test(); return render(); } }
@@ -651,7 +824,7 @@ const SuperAI = (() => {
     h += aidHtml();
     return h + '<h4>Timeline</h4>' + RES.log.slice(0, 14).map(l => '<div class="mut">min ' + l.m + ' · ' + esc(l.txt) + '</div>').join(''); }
   function render() { const el = UI.el; if (!el || el.hidden) return; const tb = (k, n) => '<button data-sai="tab" data-id="' + k + '" aria-pressed="' + (UI.tab === k) + '">' + n + '</button>';
-    let h = '<header><b>🧠 SuperAI · v19.77</b><button data-sai="x" aria-label="Close">✕</button></header><div class="tb">' + tb('schools', '🏫 Schools') + tb('resp', '🚨 Response') + tb('lab', '🚸 Crossing lab') + tb('tests', '✅ Tests') + '</div><div class="bd">';
+    let h = '<header><b>🧠 SuperAI · v19.78</b><button data-sai="x" aria-label="Close">✕</button></header><div class="tb">' + tb('schools', '🏫 Schools') + tb('resp', '🚨 Response') + tb('cmd', '🧭 Commander') + tb('lab', '🚸 Crossing lab') + tb('tests', '✅ Tests') + '</div><div class="bd">';
     if (UI.tab === 'schools') { if (!SCH.on) h += '<p>When an earthquake starts, <b>every school</b> follows the same drill on the same clock: drop, cover and hold → check → evacuate → head count → report to CDRRMO → resume, inspect, hand over or move inland, by the intensity at each gate.</p><button data-sai="quake">▶ Start the earthquake now</button> <span class="mut">(uses the scenario set in the earthquake panel)</span>';
       else { const E = DS.eq, C = schCounts(); h += '<p><b>M' + E.M.toFixed(1) + '</b> · t = ' + E.t.toFixed(0) + ' s · scenario minute ' + Math.round(dsMin(E)) + (E.t < E.dur ? ' · <b style="color:#c92a2a">SHAKING</b>' : aftershockNow(E) ? ' · <b style="color:#c92a2a">AFTERSHOCK</b>' : '') + '</p><div class="chips">' + Object.keys(C.c).map(k => '<span class="chip" style="background:' + PH[k][1] + '">' + C.c[k] + ' · ' + esc(PH[k][0]) + '</span>').join('') + '</div>';
         h += '<p>' + C.pres.toLocaleString() + ' learners on campus · <b>' + C.acc.toLocaleString() + '</b> accounted for' + (C.rel ? ' · ' + C.rel.toLocaleString() + ' handed to fetchers' : '') + ' · CDRRMO reports ' + SCH.cdrrmo.reports + '</p>';
@@ -661,7 +834,8 @@ const SuperAI = (() => {
     if (UI.tab === 'schools' || UI.tab === 'resp') h += '<p><b>This earthquake is:</b> <button data-sai="mode" data-id="drill" aria-pressed="' + (SCH.mode === 'drill') + '">🔔 A drill</button> <button data-sai="mode" data-id="real" aria-pressed="' + (SCH.mode === 'real') + '">🚨 Real (not a drill)</button> <span class="mut">' + (SCH.mode === 'real' ? 'damage, missing learners, and the whole city response' : 'no damage, everyone counted, then a debrief') + '</span></p>';
     if (UI.tab === 'schools') h += '<p><label><input type="checkbox" data-sai="drillmode"' + (SCH.drill ? ' checked' : '') + '> Classes in session at every school (off: use the simulation clock, so before 7 am or after dismissal only staff are on campus)</label></p>';
     if (UI.tab === 'resp') h += respHtml();
-    if (UI.tab === 'schools' || UI.tab === 'resp') { }
+    if (UI.tab === 'cmd') h += cmdHtml();
+    if (UI.tab === 'schools' || UI.tab === 'resp' || UI.tab === 'cmd') { }
     else if (UI.tab === 'lab') { h += '<p>A student, a jeepney driver and a cyclist at the school gate nearest the view. Each has its own mind: what it <i>saw</i> (occluded is unknown) → what it <i>heard</i> → what it <i>chose</i> → <i>why</i>. The road friction comes from the live rain and flood.</p><div class="chips">' + Object.keys(SCEN).map(k => '<button data-sai="lab" data-id="' + k + '" aria-pressed="' + (LAB.W && LAB.scen === k) + '">' + k + ' ' + esc(SCEN[k][0]) + '</button>').join('') + '</div>' + (LAB.W ? '<button data-sai="labx">✕ Remove the lab</button>' : '');
       const W = LAB.W; if (W) { h += '<p class="mut">' + esc(LAB.school.n) + ' · t = ' + W.C.now.toFixed(1) + ' s · μ ' + W.env.mu.toFixed(2) + (W.done ? ' · finished (closest gap ' + W.metrics.minGap.toFixed(2) + ' m, conflicts ' + W.metrics.conflicts + ')' : '') + '</p>';
         h += '<div class="chips">' + W.agents.filter(a => a.active || a.history.length).map(a => '<button data-sai="sel" data-id="' + a.id + '" aria-pressed="' + (LAB.sel === a.id) + '" style="border-color:' + ROLE_COL[a.role] + '">' + esc(a.name) + ' · ' + esc(a.state.toLowerCase().replace(/_/g, ' ')) + '</button>').join('') + '</div>';
@@ -680,14 +854,14 @@ const SuperAI = (() => {
       if (SCH.on && DS.eq.on && (DS.eq.t < DS.eq.dur || aftershockNow(DS.eq))) schoolsTick();
       if (AID.A) { aidPlace(d); invalidate(); }   // and on every frame while the ground moves, so they all duck together
       if (LAB.W) { labPlace(LAB.W.C.acc / LAB.W.C.stepDt); invalidate(); }
-      if (UI.open && performance.now() - UI.t > 500) { UI.t = performance.now(); if (document.activeElement && UI.el && UI.el.contains(document.activeElement) && document.activeElement.tagName === 'INPUT') { } else render(); }
+      if (UI.open && performance.now() - UI.t > 500) { UI.t = performance.now(); if (document.activeElement && UI.el && UI.el.contains(document.activeElement) && /^(INPUT|SELECT)$/.test(document.activeElement.tagName)) { } else render(); }
     } catch (e) { if ((frame.err = (frame.err || 0) + 1) < 4) console.warn('v19.75 SuperAI', e); } }
   function respLabels(m) { if (!RES.on || !SCH.on) return; const col = { PROTECT_PATIENTS: '#c92a2a', EVACUATE_PATIENTS: '#c92a2a', STRUCTURAL_CHECK: '#e8590c', DIVERT: '#e8590c', MASS_CASUALTY_CODE: '#1971c2', SURGE_CAPACITY: '#862e9c', NORMAL_OPERATIONS: '#2b8a3e' };
     for (const h of RES.hosp) { const p = proj(h.x, 4, h.z); if (!p) continue; const c = col[h.st] || '#495057'; ctx.beginPath(); ctx.rect(p[0] - 7, p[1] - 7, 14, 14); ctx.fillStyle = c; ctx.fill(); ctx.strokeStyle = '#fff'; ctx.lineWidth = 1.5; ctx.stroke(); ctx.fillStyle = '#fff'; ctx.fillRect(p[0] - 1.5, p[1] - 5, 3, 10); ctx.fillRect(p[0] - 5, p[1] - 1.5, 10, 3);
       if (m < 12) { const txt = '🏥 ' + h.s + ' · ' + h.st.replace(/_/g, ' ').toLowerCase(); ctx.font = '700 10px system-ui'; const w = ctx.measureText(txt).width + 12; if (isFree(p[0] - w / 2, p[1] + 9, p[0] + w / 2, p[1] + 26)) placed.push(pill(txt, p[0], p[1] + 18, c, '#fff', '700 10px system-ui', 6, 17)); } }
     const ch = llToLocal(10.6969, 122.5640), pe = proj(ch[0], 6, ch[1]), eoc = RES.minds.find(q => q.id === 'eoc'); if (pe && eoc && m < 16) placed.push(pill('🏛 City Hall EOC · ' + eoc.act.replace(/_/g, ' ').toLowerCase(), pe[0], pe[1], '#0f2f4f', '#fff', '700 10.5px system-ui', 7, 18)); }
   function labels(m) { try { schLabels(m); } catch (e) { } try { respLabels(m); } catch (e) { } try { aidLabels(m); } catch (e) { } try { labLabels(m); } catch (e) { } }
-  return { clock, frame, labels, test, makeWorld, run, step, schoolsStart, schoolsStop, campusLink, panel, labStart, labStop, SCH, LAB, SAY };
+  return { commander: { verify: cmdVerify, rules: cmdRules, valid: cmdValid, schema: CMD_SCHEMA, system: CMD_SYSTEM, world: () => cmdWorld(), ask: cmdAsk, state: CMD }, clock, frame, labels, test, makeWorld, run, step, schoolsStart, schoolsStop, campusLink, panel, labStart, labStop, SCH, LAB, SAY };
 })();
 /* ---- wiring: the earthquake starts and stops the school drill; the labels pass draws the view */
 { const _start = dsEqStart, _stop = dsEqStop, _lab = sc67Labels, _dsf = dsFrame;
