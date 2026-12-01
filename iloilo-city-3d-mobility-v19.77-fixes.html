@@ -16524,7 +16524,7 @@ function fleetStep(dt) {
   const running = PUV.running && dt > 0, rate = (m < 0.94 || followV) ? 1 : PUV.playback, H = Math.min(dt * rate, 1.2), demand = fleetDemand();
   FLEET.clock += running ? H : 0;
   // who is near enough for full interaction and drawing
-  FLEET.h = H; fleetCarGrid(); const near = FLEET.near; near.length = 0; const grid = FLEET.grid; grid.clear();
+  FLEET.fr = (FLEET.fr || 0) + 1; FLEET.h = H; fleetCarGrid(); const near = FLEET.near; near.length = 0; const grid = FLEET.grid; grid.clear();
   for (const v of FLEET.list) { const rr = reach + (v.near ? 60 : 0); v.near = close && v.p && !v.hidden && Math.abs(v.wx - t.x) < rr && Math.abs(v.wz - t.z) < rr;   /* (60 m of give at the edge: no flicker in and out of range) */ v.act = v.near || v === followV;
     if (v.near) { near.push(v); const k = (Math.floor(v.wx / 25) + 4000) * 10000 + Math.floor(v.wz / 25) + 4000, c = grid.get(k); if (c) c.push(v); else grid.set(k, [v]); } }
   fleetFarGrid(); for (const v of near) { if (!v.wasNear) fleetSettle(v); } for (const v of FLEET.list) v.wasNear = v.near;
@@ -16562,12 +16562,15 @@ function fleetStep(dt) {
           const d = stopAt - v.s; if (d < 60) target = Math.min(target, Math.sqrt(Math.max(0, 2 * (v.type === 'm' ? 1.4 : 2.1) * Math.max(0, d - 0.3))) + 0.25);
           v.yielding = false;
           // Emergency priority is checked for the whole simulated fleet, not only vehicles near the camera.
-          const alert = priorityAt(p0.x, p0.z, p0.hx, p0.hz, 0);
+          const lite = !v.act && !!v._lt && ((v.id + FLEET.fr) & 1) === 1 && v._lt.r === r && v.s >= v._lt.s;   /* v19.78: away from the camera, a unit looks around every other frame (half the fleet each frame) and drives on what it saw */
+          if (!lite && !v.act) v._lt = { r, s: v.s }; else if (v.act) v._lt = null;
+          const alert = lite ? v._lt.al : priorityAt(p0.x, p0.z, p0.hx, p0.hz, 0); if (!lite && v._lt) v._lt.al = alert;
           v.yielding = !!alert;
           if (alert) { PRIORITY.busYield++; target = prioritySpeedCap(alert, target); }
           if (alert && alert.kind === 'following' && alert.along < -2) { v.ywT = (v.ywT || 0) + H; if (v.ywT < 9) target = Math.min(target, alert.dist < 40 ? 0 : Math.max(1.5, (alert.dist - 40) * 0.2)); } else v.ywT = 0;   // v18.3: give way to the unit behind
-          if (!v.act) { const ln = fleetLaneAt(r, v.s); v.flane = ln.lpd >= 2 ? (v.id & 1) : 0; } else v.flane = 0;
-          let farGap = 1e9; if (!v.act && !(v.ghost > 0)) { const fg = fleetFarGap(v, p0); farGap = fg[0]; if (farGap < 60) { const follow = Math.max(0, fg[1] + Math.max(0, farGap - 3) * 0.5), brake = Math.sqrt(Math.max(0, 2 * 2.4 * Math.max(0, farGap - 1))); target = Math.min(target, follow, brake); } }
+          if (!v.act) { if (!lite) { const ln = fleetLaneAt(r, v.s); v.flane = ln.lpd >= 2 ? (v.id & 1) : 0; } } else v.flane = 0;
+          let farGap = 1e9; if (!v.act && !(v.ghost > 0)) { let fg; if (lite && v._lt.fg) fg = [v._lt.fg[0] - (v.s - v._lt.s), v._lt.fg[1]]; else { fg = fleetFarGap(v, p0); if (v._lt) v._lt.fg = fg; }   // (the gap seen last frame, less the road driven since: never more room than there was)
+            farGap = fg[0]; if (farGap < 60) { const follow = Math.max(0, fg[1] + Math.max(0, farGap - 3) * 0.5), brake = Math.sqrt(Math.max(0, 2 * 2.4 * Math.max(0, farGap - 1))); target = Math.min(target, follow, brake); } }
           if (!v.act && farGap < 1 && v.v < 0.3) v.farT = (v.farT || 0) + H; else v.farT = 0;   // remain queued; never ghost through a car or motorcycle out of range
           if (v.act) { // camera-near traffic also checks signals, people already crossing, and vehicle conflicts
             target = Math.min(target, prioritySignalCap(p0, target), priorityPedCap(p0, target), fleetConflictCap(v, p0, target)); if (V46F.mut !== 0) fleetMutual(v, H); if (V46F.ho !== 0) fleetHeadOn(v, H);
@@ -17747,7 +17750,7 @@ function basesWire() {
 _solve = emsSolve;
 emsSolve = function () {
   const H = ICARE_HOME; if (!H.free || EMS.place) return _solve();
-  let best = null; for (const th of [0, Math.PI / 4, Math.PI / 2, 3 * Math.PI / 4]) { H.th = th; const F = _solve(), m = (F.acc ? F.acc.cost : 5000) + 90 * F.over - 45 * (F.onLane ? 1 : 0); if (!best || m < best.m) best = { F, th, m }; }
+  let best = null; EMS.arMemo = {}; try { for (const th of [0, Math.PI / 4, Math.PI / 2, 3 * Math.PI / 4]) { H.th = th; const F = _solve(), m = (F.acc ? F.acc.cost : 5000) + 90 * F.over - 45 * (F.onLane ? 1 : 0); if (!best || m < best.m) best = { F, th, m }; } } finally { EMS.arMemo = null; }
   H.th = best.th; return best.F;
 };
 
@@ -18458,6 +18461,45 @@ function buildCellGround(o) { // water, parks and streets of one square (cheap; 
   o.labels = labels; o.g = g; gLive.add(g);
 }
 function buildCellBuildings(o) { const G = liveBuildings(calHeights(o, o.data.b.filter(b => !emsOwnsBuilding(b) && !bedGone(b) && !basesCover(b[1]))), (o.r * 7919 + o.c * 104729) | 0), g = new T.Group(), roof = new T.Mesh(G.roof, LM.roof), wall = new T.Mesh(G.wall, LM.wall); roof.castShadow = roof.receiveShadow = wall.castShadow = wall.receiveShadow = true; g.add(roof, wall); { const kit = roofKit(G.flats, (o.r * 131 + o.c * 7) | 0); if (kit) g.add(kit); } o.bg = g; o.nb = G.count; gLive.add(g); OSM.built++; renderer.shadowMap.needsUpdate = true; }
+/* v19.78: OpenStreetMap outlines that put a building on the Diversion Road carriageway (Benigno S. Aquino Jr. Avenue, the Ungka II
+   Flyover, and the East/West service roads beside the avenue) are cut back to the kerb as a square loads. One that would keep less than
+   40 % of itself, or that the road would still run through, is left out. Done once per square, on the square's own data, so the
+   building picker, the earthquake model and the site search all see the same buildings as the map. */
+const DIVCLR = { main: /^(Benigno S\. Aquino Jr\. Avenue|Ungka II Flyover)$/, svc: /Service Road/i, gap: 0.6, n: 0, cut: 0, gone: 0 };
+function divStrips(o, D) {
+  const out = [], mains = [], svcs = [], seen = new Set();
+  const take = (d) => { if (!d || !d.r || seen.has(d)) return; seen.add(d); const rn = d.rn || [];
+    d.r.forEach((r, i) => { const nm = rn[i] || ''; const main = DIVCLR.main.test(nm); if (!main && !DIVCLR.svc.test(nm)) return; const f = r[2]; if (!f || f.length < 4) return; (main ? mains : svcs).push({ f, hw: r[0] / 2 }); }); };
+  take(D); for (let dr = -1; dr <= 1; dr++) for (let dc = -1; dc <= 1; dc++) { if (!dr && !dc) continue; const k = cellKey(o.r + dr, o.c + dc), c = OSM.cells.get(k); take(c && c.data); if (typeof BUNDLE !== 'undefined' && BUNDLE.cells) take(BUNDLE.cells.get(k)); }
+  const strip = (f, hw, list) => { for (let k = 0; k + 3 < f.length; k += 2) { const ax = f[k], az = f[k + 1], bx = f[k + 2], bz = f[k + 3], len = Math.hypot(bx - ax, bz - az); if (len < 0.05) continue; const w = hw + DIVCLR.gap; list.push({ ax, az, ux: (bx - ax) / len, uz: (bz - az) / len, len, hw: w, x0: Math.min(ax, bx) - w, x1: Math.max(ax, bx) + w, z0: Math.min(az, bz) - w, z1: Math.max(az, bz) + w }); } };
+  for (const m of mains) strip(m.f, m.hw, out); if (!out.length) return out;
+  const nearMain = (x, z) => { for (const s of out) { if (x < s.x0 - 90 || x > s.x1 + 90 || z < s.z0 - 90 || z > s.z1 + 90) continue; const dx = x - s.ax, dz = z - s.az, t = clamp(dx * s.ux + dz * s.uz, 0, s.len); if (Math.hypot(dx - s.ux * t, dz - s.uz * t) < 90) return true; } return false; };
+  const nMain = out.length; for (const v of svcs) { let near = false; for (let k = 0; k < v.f.length && !near; k += 2) near = nearMain(v.f[k], v.f[k + 1]); if (near) strip(v.f, v.hw, out); }
+  return out;
+}
+function divInRoad(S, x, z) { for (const s of S) { if (x < s.x0 || x > s.x1 || z < s.z0 || z > s.z1) continue; const dx = x - s.ax, dz = z - s.az, t = dx * s.ux + dz * s.uz; if (t < 0 || t > s.len) continue; if (Math.abs(-dx * s.uz + dz * s.ux) < s.hw - 0.05) return true; } return false; }
+function divClearCell(o, D) {
+  if (!D || !Array.isArray(D.b) || D.divc === 1) return; const S = divStrips(o, D); D.divc = 1; if (!S.length) return;
+  const area = P => { let a = 0; for (let i = 0; i < P.length; i++) { const p = P[i], q = P[(i + 1) % P.length]; a += p[0] * q[1] - q[0] * p[1]; } return Math.abs(a) / 2; };
+  const inPoly = (P, x, z) => { let c = false; for (let i = 0, j = P.length - 1; i < P.length; j = i++) { const a = P[i], b = P[j]; if ((a[1] > z) !== (b[1] > z) && x < (b[0] - a[0]) * (z - a[1]) / (b[1] - a[1]) + a[0]) c = !c; } return c; };
+  const out = [];
+  for (const b of D.b) { const f = b[1]; if (!f || f.length < 6) { out.push(b); continue; }
+    let x0 = 1e9, x1 = -1e9, z0 = 1e9, z1 = -1e9; for (let k = 0; k < f.length; k += 2) { x0 = Math.min(x0, f[k]); x1 = Math.max(x1, f[k]); z0 = Math.min(z0, f[k + 1]); z1 = Math.max(z1, f[k + 1]); }
+    const hit = S.filter(s => s.x0 <= x1 && s.x1 >= x0 && s.z0 <= z1 && s.z1 >= z0); if (!hit.length) { out.push(b); continue; }
+    const P = []; for (let k = 0; k < f.length; k += 2) P.push([f[k], f[k + 1]]); const A0 = area(P);
+    // does the road reach into it? (a corner inside the road, or the road's middle line or edge crossing it)
+    let touch = P.some(p => divInRoad(hit, p[0], p[1]));
+    if (!touch) for (const s of hit) { for (let t = 0; t <= s.len && !touch; t += 1.5) for (const l of [0, -s.hw + 0.1, s.hw - 0.1]) { const x = s.ax + s.ux * t - s.uz * l, z = s.az + s.uz * t + s.ux * l; if (x >= x0 && x <= x1 && z >= z0 && z <= z1 && inPoly(P, x, z)) { touch = true; break; } } if (touch) break; }
+    if (!touch) { out.push(b); continue; }
+    DIVCLR.n++;
+    // each corner standing in the road is moved out to the kerb, square to the road, on its own side
+    for (let pass = 0; pass < 3; pass++) for (const p of P) for (const s of hit) { const dx = p[0] - s.ax, dz = p[1] - s.az, t = dx * s.ux + dz * s.uz; if (t < -0.01 || t > s.len + 0.01) continue; const l = -dx * s.uz + dz * s.ux; if (Math.abs(l) >= s.hw - 0.05) continue; const sd = l >= 0 ? 1 : -1; p[0] = s.ax + s.ux * t - s.uz * sd * s.hw; p[1] = s.az + s.uz * t + s.ux * sd * s.hw; }
+    const A1 = area(P); let still = P.some(p => divInRoad(hit, p[0], p[1]));
+    if (!still) for (const s of hit) { for (let t = 0; t <= s.len && !still; t += 1.0) for (const l of [0, -s.hw * 0.5, s.hw * 0.5]) { const x = s.ax + s.ux * t - s.uz * l, z = s.az + s.uz * t + s.ux * l; if (x >= x0 && x <= x1 && z >= z0 && z <= z1 && inPoly(P, x, z)) { still = true; break; } } if (still) break; }
+    if (still || A1 < Math.max(12, 0.4 * A0)) { DIVCLR.gone++; continue; }
+    DIVCLR.cut++; const nb = b.slice(); nb[1] = [].concat(...P.map(p => [Math.round(p[0] * 10) / 10, Math.round(p[1] * 10) / 10])); out.push(nb); }
+  D.b = out;
+}
 function dropCellBuildings(o) { if (!o.bg) return; gLive.remove(o.bg); o.bg.traverse(x => { if (x.geometry) x.geometry.dispose(); }); o.bg = null; OSM.built--; }
 function dropCell(o) { dropCellBuildings(o); if (o.g) { gLive.remove(o.g); o.g.traverse(x => { if (x.geometry) x.geometry.dispose(); }); o.g = null; } o.labels = []; o.data = null; o.st = 'idle'; }
 /* v19.2: the roads of each OpenStreetMap square are tidied as the square loads (bundled or downloaded): repeated points dropped, tiny
@@ -18492,6 +18534,7 @@ function osmRoadTidy(D) {
 }
 function cellDone(o, D) {
   try { osmRoadTidy(D); } catch (e) { console.warn('road tidy', e); }
+  try { divClearCell(o, D); } catch (e) { console.warn('diversion buildings', e); }
   o.data=D;o.st='ready';o.nb=D.b.length;try{bridgeOsm(D);}catch(e){console.warn('bridges',e);}
   const snapped=ungkaTrySnapToOSM();
   buildCellGround(o);
@@ -22826,6 +22869,9 @@ function emsInPath(F, k, vIn, x0) { const K = EMS_KIND[k], B = F.bays[k], R = K.
 
 /* ---------- what is around the site: streets a vehicle can drive on, lesser ways, and buildings ---------- */
 function emsAround(cx, cz, R, noOld) {   // (noOld: the centre stands on the outline the map has for it, so that outline is not a building in its way)
+  const mk = cx + ',' + cz + ',' + R + ',' + !!noOld; if (EMS.arMemo && EMS.arMemo.k === mk) return EMS.arMemo.v;   /* v19.78: the same surroundings for each of the four ways the block is tried */
+  const res = emsAround0(cx, cz, R, noOld); if (EMS.arMemo) { EMS.arMemo.k = mk; EMS.arMemo.v = res; } return res; }
+function emsAround0(cx, cz, R, noOld) {
   const roads = [], minor = [], blds = [], near = (pts) => { for (const p of pts) if (Math.abs(p[0] - cx) < R && Math.abs(p[1] - cz) < R) return true; return false; };
   for (const r of tfxTracedRoads()) if (near(r.pts)) roads.push({ g: 'traced', pts: r.pts, hw: r.hw, cls: r.cls, ow: r.ow });
   const ped = []; for (const L of GM.lines) { if (L.del || L.pts.length < 2) continue; if (L.car === false) { if (near(L.pts)) ped.push({ pts: L.pts, hw: L.hw }); continue; } const w = L.hw * 2; if (w >= 2.6 && (w < 4 || (L.osm && w < 6.5)) && near(L.pts)) minor.push({ pts: L.pts, hw: L.hw }); }
@@ -22841,8 +22887,11 @@ function emsAround(cx, cz, R, noOld) {   // (noOld: the centre stands on the out
     const len = new Map(), top = new Map(); roads.forEach((r, i) => { const c = find(i); let l = 0; for (let k = 0; k < r.pts.length - 1; k++) l += Math.hypot(r.pts[k + 1][0] - r.pts[k][0], r.pts[k + 1][1] - r.pts[k][1]); len.set(c, (len.get(c) || 0) + l); if (r.cls >= 1 || r.g === 'drawn') top.set(c, true); });
     roads.forEach((r, i) => { const c = find(i); r.lone = !(top.get(c) || len.get(c) >= 350); }); }
   const water = emsWater().filter(w => w.bb[0] < cx + R && w.bb[2] > cx - R && w.bb[1] < cz + R && w.bb[3] > cz - R);
+  const bbOf = r => { let x0 = 1e9, z0 = 1e9, x1 = -1e9, z1 = -1e9; for (const p of r.pts) { if (p[0] < x0) x0 = p[0]; if (p[0] > x1) x1 = p[0]; if (p[1] < z0) z0 = p[1]; if (p[1] > z1) z1 = p[1]; } r.bb = [x0, z0, x1, z1]; };   /* v19.78: each line's box, so a point far from it is not measured against every piece */
+  for (const r of roads) bbOf(r); for (const r of minor) bbOf(r); for (const r of ped) bbOf(r);
   return { roads, minor, blds, ped, water };
 }
+const emsFar = (r, x, z, m) => { const b = r.bb; return !!b && (x < b[0] - m || x > b[2] + m || z < b[1] - m || z > b[3] + m); };
 function emsWater() { if (EMS.wat) return EMS.wat; const out = []; try { for (const rings of decodePolys(b64i16(BIN.w))) { const ring = rings[0].map(v => [v.x, v.y]); let x0 = 1e9, z0 = 1e9, x1 = -1e9, z1 = -1e9; for (const p of ring) { x0 = Math.min(x0, p[0]); x1 = Math.max(x1, p[0]); z0 = Math.min(z0, p[1]); z1 = Math.max(z1, p[1]); } out.push({ ring, bb: [x0, z0, x1, z1] }); } } catch (e) { } return EMS.wat = out; }
 const emsInWater = (A, x, z) => { for (const w of A.water) { const q = w.bb; if (x < q[0] || x > q[2] || z < q[1] || z > q[3]) continue; if (inRing(w.ring, x, z)) return true; } return false; };
 const emsInBld = (A, x, z, skip) => { for (const b of A.blds) { if (b === skip) continue; const q = b.bb; if (x < q[0] || x > q[2] || z < q[1] || z > q[3]) continue; if (inRing(b.ring, x, z)) return b; } return null; };
@@ -22897,7 +22946,7 @@ function emsWay(F, A, own) {
   const T0 = F.W(-EMS.THROAT, 0), g0 = F.W(0, 0), dirx = -F.ex[0], dirz = -F.ex[1], nodes = new Map(), list = [];
   const inYard = (x, z) => { const L = F.L(x, z); return L[0] > -1.5 && L[0] < F.lx + 1.5 && L[1] > EMS.AISLE0 - 1.5 && L[1] < F.bv0 + 1; };
   const blocked = (a, b) => { const l = Math.hypot(b[0] - a[0], b[1] - a[1]), m = Math.max(1, Math.ceil(l / 2.5)); for (let k = 1; k < m; k++) { const x = a[0] + (b[0] - a[0]) * k / m, z = a[1] + (b[1] - a[1]) * k / m; if (emsInBld(A, x, z, null) || emsInWater(A, x, z) || inYard(x, z)) return true; } return false; };
-  const node = (x, z, w) => { const k = Math.round(x * 5) + ',' + Math.round(z * 5); let n = nodes.get(k); if (!n) { n = { x, z, e: [], good: false, g: null, d: 1e18, prev: null, done: false, w: new Set() }; nodes.set(k, n); list.push(n); } n.w.add(w); return n; };
+  const node = (x, z, w) => { const k = (Math.round(x * 5) + 500000) * 1048576 + Math.round(z * 5) + 500000; let n = nodes.get(k); if (!n) { n = { x, z, e: [], good: false, g: null, d: 1e18, prev: null, done: false, w: new Set(), ix: list.length }; nodes.set(k, n); list.push(n); } n.w.add(w); return n; };
   const link = (a, b, c) => { if (a === b) return; a.e.push([b, c]); b.e.push([a, c]); }; let wi = 0;
   const addWay = (pts, good, g, hw) => { const id = wi++; let prev = null;
     for (let i = 0; i < pts.length; i++) { const b = pts[i], a = i ? pts[i - 1] : b, l = Math.hypot(b[0] - a[0], b[1] - a[1]), m = Math.max(1, Math.ceil(l / 5));
@@ -22906,7 +22955,9 @@ function emsWay(F, A, own) {
   if (!list.length) return null;
   const share = (a, b) => { for (const w of a.w) if (b.w.has(w)) return true; return false; };
   // the loose ends of lanes: across to the nearest point of each other way within reach
-  for (const n of list.slice()) { if (n.good || n.e.length !== 1) continue; const best = new Map(); for (const m of list) { if (m === n || share(n, m)) continue; const d = Math.hypot(m.x - n.x, m.z - n.z); if (d > 26) continue; for (const w of m.w) { const o = best.get(w); if (!o || d < o[1]) best.set(w, [m, d]); } }
+  const NG = new Map(), ngk = (i, j) => (i + 4000) * 8000 + j + 4000; for (const m of list) { const k = ngk(Math.floor(m.x / 26), Math.floor(m.z / 26)); let a = NG.get(k); if (!a) NG.set(k, a = []); a.push(m); }   /* v19.78: nodes by 26 m square */
+  const near26 = n => { const i = Math.floor(n.x / 26), j = Math.floor(n.z / 26), c = []; for (let a = i - 1; a <= i + 1; a++) for (let b = j - 1; b <= j + 1; b++) { const q = NG.get(ngk(a, b)); if (q) for (const m of q) c.push(m); } return c.sort((p, q) => p.ix - q.ix); };   // (in list order, so ties go the way they always did)
+  for (const n of list.slice()) { if (n.good || n.e.length !== 1) continue; const best = new Map(); for (const m of near26(n)) { if (m === n || share(n, m)) continue; const d = Math.hypot(m.x - n.x, m.z - n.z); if (d > 26) continue; for (const w of m.w) { const o = best.get(w); if (!o || d < o[1]) best.set(w, [m, d]); } }
     for (const q of best.values()) if (!blocked([n.x, n.z], [q[0].x, q[0].z])) link(n, q[0], q[1] * 2.6 + 10); }
   // from the end of the throat: onto whatever is near, preferring what lies straight ahead
   const S0 = { x: T0[0], z: T0[1], e: [], good: false, d: 0, prev: null, done: false, w: new Set() }, first = new Map();
@@ -22930,12 +22981,12 @@ function emsUserAcc(F, A, road) { // the roadway as reshaped or drawn by hand: i
 }
 function emsScore(F, A, own) { // how much of this site's paving lies on other buildings, on water, on a promenade, or on a street that leads somewhere
   let bad = 0; for (const q of emsRects(F)) for (let x = q[0] + 1; x < q[2]; x += 2.5) for (let v = q[1] + 1; v < q[3]; v += 2.5) { const p = F.W(x, v); if (emsInBld(A, p[0], p[1], own)) { bad++; continue; } if (emsInWater(A, p[0], p[1])) { bad += 3; continue; } if (x < 0) continue;
-    let hit = false; for (const r of A.ped) if (emsNearest(r.pts, p[0], p[1]).d < r.hw) { bad += 1; hit = true; break; } if (hit) continue;
-    for (const r of A.roads) { if (r.g === 'drawn' || r.lone) continue; const d = emsNearest(r.pts, p[0], p[1]).d; if (d < r.hw) { bad += 0.6; break; } } }
+    let hit = false; for (const r of A.ped) if (!emsFar(r, p[0], p[1], r.hw) && emsNearest(r.pts, p[0], p[1]).d < r.hw) { bad += 1; hit = true; break; } if (hit) continue;
+    for (const r of A.roads) { if (r.g === 'drawn' || r.lone || emsFar(r, p[0], p[1], r.hw)) continue; const d = emsNearest(r.pts, p[0], p[1]).d; if (d < r.hw) { bad += 0.6; break; } } }
   return bad;
 }
 function emsOnLane(F, A) { // how much of the aisle lies along a lane that is already there (a stub, a loop, a driveway): 0 to 1
-  let n = 0, on = 0; for (let x = 1; x < F.lx; x += 3) { n++; const p = F.W(x, -0.4); let d = 9; for (const r of A.roads) if (r.lone) d = Math.min(d, emsNearest(r.pts, p[0], p[1]).d); for (const r of A.minor) d = Math.min(d, emsNearest(r.pts, p[0], p[1]).d); if (d < 3.4) on++; } return n ? on / n : 0;
+  let n = 0, on = 0; for (let x = 1; x < F.lx; x += 3) { n++; const p = F.W(x, -0.4); let d = 9; for (const r of A.roads) if (r.lone && !emsFar(r, p[0], p[1], 3.4)) d = Math.min(d, emsNearest(r.pts, p[0], p[1]).d); for (const r of A.minor) if (!emsFar(r, p[0], p[1], 3.4)) d = Math.min(d, emsNearest(r.pts, p[0], p[1]).d); if (d < 3.4) on++; } return n ? on / n : 0;
 }
 const emsGateOf = (cx, cz, th, sg) => { const F0 = emsFrame(0, 0, th, sg), bl = [F0.bmid, F0.bv0 + EMS.BLD[0] / 2]; return [cx - (F0.ex[0] * bl[0] + F0.ey[0] * sg * bl[1]), cz - (F0.ex[1] * bl[0] + F0.ey[1] * sg * bl[1])]; };   // where the gate is, for a building with its middle at (cx, cz)
 const emsBlockAt = P => { const F0 = emsFrame(P.x, P.z, P.th, P.sg); return F0.W(F0.bmid, F0.bv0 + EMS.BLD[0] / 2); };   // and the other way round: the middle of the building of a site given by its gate
