@@ -5837,6 +5837,22 @@ function puvEdgeGrid(G) { let eg = G._eg; if (eg) return eg; const H = Math.hypo
     const ux = G.xs[u], uz = G.zs[u], ex = G.xs[v] - ux, ez = G.zs[v] - uz, n = Math.max(1, Math.ceil(H(ex, ez) / (gc / 2))), seen = new Set();
     for (let s = 0; s <= n; s++) { const key = (Math.floor((ux + ex * s / n) / gc) + 3000) * 10000 + Math.floor((uz + ez * s / n) / gc) + 3000; if (seen.has(key)) continue; seen.add(key); const a = eg.get(key); if (a) a.push(u, k); else eg.set(key, [u, k]); } }
   return eg; }
+/* v19.78: every loop keeps to its own side of a two-way street, wherever the line came from. Corners cut across a dog-leg, the lane changing over
+   between a one-way and a two-way street, or a bike lane alongside could leave a line on or over the middle; two units of opposite loops then met
+   nose to nose and neither could pass (the knot at the north end of the Diversion Bridge was one). Each point on a two-way street at least 7 m
+   wide is kept at least 1-1.4 m right of its middle, eased in and out over a few metres. */
+function puvKeepRight(path) { try { const G = typeof FR !== 'undefined' ? FR.G : null; if (!G || !G.grid || !G.ehw || !Array.isArray(path) || path.length < 4) return path;
+    const eg = puvEdgeGrid(G), gc = G.GC || 30, H = Math.hypot, n = path.length, P = path.map(p => [p[0], p[1]]), S = new Float32Array(n), NX = new Float32Array(n), NZ = new Float32Array(n);
+    for (let i = 0; i < n; i++) { const a = P[(i - 1 + n) % n], b = P[(i + 1) % n], hl = H(b[0] - a[0], b[1] - a[1]); if (hl < 0.3) continue; const hx = (b[0] - a[0]) / hl, hz = (b[1] - a[1]) / hl, x = P[i][0], z = P[i][1]; NX[i] = -hz; NZ[i] = hx;
+      const cx = Math.floor(x / gc), cz = Math.floor(z / gc); let best = null, bs = 1e9;
+      for (let ax = cx - 1; ax <= cx + 1; ax++) for (let az = cz - 1; az <= cz + 1; az++) { const L = eg.get((ax + 3000) * 10000 + az + 3000); if (!L) continue;
+        for (let q = 0; q < L.length; q += 2) { const u = L[q], k = L[q + 1], v = G.to[k], ux = G.xs[u], uz = G.zs[u], ex = G.xs[v] - ux, ez = G.zs[v] - uz, el = H(ex, ez); if (el < 0.1) continue;
+          const dot = (hx * ex + hz * ez) / el; if (Math.abs(dot) < 0.85) continue; const t = clamp(((x - ux) * ex + (z - uz) * ez) / (el * el), 0, 1), px = ux + ex * t, pz = uz + ez * t, d = H(x - px, z - pz), hw = G.ehw[k] || Math.min(G.hw[u] || 3, G.hw[v] || 3);
+          if (d > hw + 0.5) continue; const sc = d + 4 * (1 - Math.abs(dot)); if (sc < bs) { bs = sc; best = { px, pz, hw, two: frEdgeIx(G, v, u) >= 0 }; } } }
+      if (!best || !best.two || best.hw < 3.5) continue; const la = (x - best.px) * NX[i] + (z - best.pz) * NZ[i], need = clamp(best.hw * 0.5 - 1.0, 0.5, 1.4); if (la < need) S[i] = need - la; }
+    let moved = 0; const S2 = new Float32Array(n); for (let i = 0; i < n; i++) { let m = 0; for (let j = -2; j <= 2; j++) m += S[(i + j + n) % n]; S2[i] = Math.max(S[i], m / 5); }
+    for (let i = 0; i < n; i++) if (S2[i] > 0.02 && (NX[i] || NZ[i])) { P[i][0] += NX[i] * S2[i]; P[i][1] += NZ[i] * S2[i]; moved++; }
+    PBC.kr = (PBC.kr || 0) + moved; return moved ? P : path; } catch (e) { console.warn('v19.78 keep right', e); return path; } }
 function pbcKeepSide(P0, P) { const G = typeof FR !== 'undefined' ? FR.G : null; if (!G || !G.grid || !G.ehw) return 0; const eg = puvEdgeGrid(G), gc = G.GC || 30, n = P.length, H = Math.hypot; let fixed = 0;
   for (let i = 0; i < n; i++) { const a = P0[(i - 1 + n) % n], b = P0[(i + 1) % n], hl = H(b[0] - a[0], b[1] - a[1]); if (hl < 0.5) continue; const hx = (b[0] - a[0]) / hl, hz = (b[1] - a[1]) / hl, x = P0[i][0], z = P0[i][1];
     const cx = Math.floor(x / gc), cz = Math.floor(z / gc); let best = null, bs = 1e9;
@@ -7660,7 +7676,7 @@ function puvSetPath(r,pts,source){
     path=offsetRight(path,1.7); // keep fallback geometry on the right-hand side of its travel direction
     r._laned=false;r.lnS=r.lnP=r.lnW=r.lnH=r.lnO=null;
   }
-  path=puvBikeClear(path);r.directionAudit=directionAudit;
+  path=puvBikeClear(path);path=puvKeepRight(path);r.directionAudit=directionAudit;
   if(puvDistance(path[0],path[path.length-1])>.10)path.push(path[0].slice());
   const cum=[0];for(let i=1;i<path.length;i++)cum.push(cum[i-1]+puvDistance(path[i-1],path[i]));
   if(cum[cum.length-1]<300)return false;
@@ -16647,7 +16663,7 @@ function fleetCarGrid() { // the private cars (and other traffic) near the camer
     const ty = TFX.types[c.t]; if (!ty) continue; const k = (Math.floor(c.fx / 25) + 4000) * 10000 + Math.floor(c.fz / 25) + 4000, a = G.get(k), e = { x: 0, z: 0, hx: c.hx, hz: c.hz, v: c.v, L: ty.L, W: ty.W, id: -1, J: !!c.J, y: cy, key: 'c' + (c.uid || (c.uid = ++FLEET.cuid)), car: c, h: ty.H || 1.6 };
     e.x = c.fx - c.hx * (ty.L / 2 - ty.fo); e.z = c.fz - c.hz * (ty.L / 2 - ty.fo); if (a) a.push(e); else G.set(k, [e]); }
   if (typeof MOTO !== 'undefined' && S.layers.motorcycles) for (const m of MOTO.list) { if (m.x === undefined || Math.abs(m.x - t.x) > R || Math.abs(m.z - t.z) > R) continue; const k = (Math.floor(m.x / 25) + 4000) * 10000 + Math.floor(m.z / 25) + 4000, a = G.get(k), e = { x: m.x, z: m.z, hx: m.hx, hz: m.hz, v: m.speed, L: 2.1, W: 0.85, id: -1, J: false, y: m.y || 0, key: 'm' + (m.uid || (m.uid = ++FLEET.cuid)), moto: m, h: 1.7 }; if (a) a.push(e); else G.set(k, [e]); }
-  { const RG = FLEET.rg || (FLEET.rg = new Map()); RG.clear(); if (S.layers.riders && S.layers.lanes && V46F.rg !== 0) for (const q of riders) { if (!q.l || q.hx === undefined || Math.abs(q.x - t.x) > R || Math.abs(q.z - t.z) > R) continue; riderXZ(q, BKG.xz); const hl = Math.hypot(q.hx, q.hz) || 1, k = (Math.floor(BKG.xz[0] / 25) + 4000) * 10000 + Math.floor(BKG.xz[1] / 25) + 4000, e = { x: BKG.xz[0], z: BKG.xz[1], hx: q.hx / hl, hz: q.hz / hl, L: 1.8, W: 0.65, y: 0, h: 1.5, person: q, key: 'b' }, a = RG.get(k); if (a) a.push(e); else RG.set(k, [e]); } }   // v19.46: the cyclists, as bodies never driven into
+  { const RG = FLEET.rg || (FLEET.rg = new Map()); RG.clear(); if (S.layers.riders && S.layers.lanes && V46F.rg !== 0) for (const q of riders) { if (!q.l || q.hx === undefined || Math.abs(q.x - t.x) > R || Math.abs(q.z - t.z) > R || q.aside > TFX.clock) continue; riderXZ(q, BKG.xz); const hl = Math.hypot(q.hx, q.hz) || 1, k = (Math.floor(BKG.xz[0] / 25) + 4000) * 10000 + Math.floor(BKG.xz[1] / 25) + 4000, e = { x: BKG.xz[0], z: BKG.xz[1], hx: q.hx / hl, hz: q.hz / hl, L: 1.8, W: 0.65, y: 0, h: 1.5, person: q, key: 'b' }, a = RG.get(k); if (a) a.push(e); else RG.set(k, [e]); } }   // v19.46: the cyclists, as bodies never driven into
   return G;
 }
 function fleetCycle(v) { // does the chain of who-waits-for-whom lead back to this unit (and is it the one that should give way)?
@@ -17891,6 +17907,7 @@ function safeCar(x, z, pad) { // the vehicle whose outline (grown by pad metres)
   return null;
 }
 function safeRider(r, step, kv) { // cyclists stay on their mapped lane and wait for a clear path; never respawn around an obstruction
+  if (r.aside > TFX.clock) { r.sp = 0; r.dgT = TFX.clock; return 0; }   /* v19.78: standing aside for a jeepney */ if (r.aside) { r.aside = 0; r.cbT = 0; }
   if (r.hx === undefined || step <= 0) { r.cb = false; return step; }
   riderXZ(r, _xz); const px = _xz[0], pz = _xz[1], t = controls.target;
   if (Math.abs(px - t.x) > TFX.R + 60 || Math.abs(pz - t.z) > TFX.R + 60) { r.cb = false; return step; }
@@ -20071,8 +20088,26 @@ function walkFootway(line, hw, side) {
     const carriage = h - clamp(h * 0.3, 1.1, 2.2);
     return sign * Math.min(h - 0.3, carriage + 0.85);
   });
-  return offsetSide(line, offsets);
+  return walkOffRoad(offsetSide(line, offsets), hw);
 }
+/* v19.78: the pavement a walk is put on comes from the width the street layer has for the street; the vehicles drive on their own lines, which on
+   wide roads are wider. Walkers then went along inside the kerb lane, and a jeepney pulling in to the kerb and the person in front of it each
+   waited for the other. A walk running ALONG a street the vehicles drive on, but inside its carriageway, is moved out to 0.8 m beyond its edge,
+   on the side it was on. Crossing a street (across it) is left as it is; mapped footways, bridges and moves of over 4.5 m are not touched. */
+const WOR = { g: null, n: -1 };
+function worGrid() { const L = (typeof GM !== 'undefined' && GM.lines) || []; if (WOR.g && WOR.n === L.length) return WOR.g; const g = new Map(), key = (i, j) => (i + 4000) * 10000 + j + 4000;
+  for (const l of L) { if (!l || l.del || l.car === false || !l.pts || l.pts.length < 2 || !(l.hw >= 1.5)) continue;
+    for (let k = 0; k + 1 < l.pts.length; k++) { const a = l.pts[k], b = l.pts[k + 1], dx = b[0] - a[0], dz = b[1] - a[1], len = Math.hypot(dx, dz); if (len < 0.3) continue; const s = { ax: a[0], az: a[1], ux: dx / len, uz: dz / len, len, hw: l.hw };
+      const x0 = Math.floor((Math.min(a[0], b[0]) - l.hw - 1) / 25), x1 = Math.floor((Math.max(a[0], b[0]) + l.hw + 1) / 25), z0 = Math.floor((Math.min(a[1], b[1]) - l.hw - 1) / 25), z1 = Math.floor((Math.max(a[1], b[1]) + l.hw + 1) / 25);
+      for (let i = x0; i <= x1; i++) for (let j = z0; j <= z1; j++) { const c = g.get(key(i, j)); if (c) c.push(s); else g.set(key(i, j), [s]); } } }
+  WOR.g = g; WOR.n = L.length; return g; }
+function walkOffRoad(P, hw) { try { if (!Array.isArray(P) || P.length < 2 || !hw) return P; const g = worGrid(), n = P.length; if (!g.size) return P;
+    for (let pass = 0; pass < 2; pass++) for (let i = 0; i < n; i++) { if (!(hw[i] > 0.35)) continue; const a = P[Math.max(0, i - 1)], b = P[Math.min(n - 1, i + 1)], hl = Math.hypot(b[0] - a[0], b[1] - a[1]); if (hl < 0.3) continue;
+      const hx = (b[0] - a[0]) / hl, hz = (b[1] - a[1]) / hl, x = P[i][0], z = P[i][1]; try { if (typeof rbOn === 'function' && rbOn(x, z, 5)) continue; } catch (e) { }
+      const c = g.get((Math.floor(x / 25) + 4000) * 10000 + Math.floor(z / 25) + 4000); if (!c) continue; let best = null, bd = 0;
+      for (const s of c) { if (Math.abs(hx * s.ux + hz * s.uz) < 0.8) continue; const dx = x - s.ax, dz = z - s.az, t = dx * s.ux + dz * s.uz; if (t < 0 || t > s.len) continue; const l = -dx * s.uz + dz * s.ux, need = s.hw + 0.8 - Math.abs(l); if (need <= 0 || need > 4.5) continue; if (need > bd) { bd = need; best = { s, sd: l >= 0 ? 1 : -1 }; } }
+      if (best) { P[i] = [x - best.s.uz * best.sd * bd, z + best.s.ux * best.sd * bd]; WK.offRoad = (WK.offRoad || 0) + 1; } }
+    return P; } catch (e) { return P; } }
 function walkLine(W, t, end, toSchool) { // the walk between the gate and a node of the school's tree
   const ids = []; for (let i = end; i >= 0; i = t.prev[i]) ids.push(i);
   const line = [], hw = [];
@@ -20117,6 +20152,9 @@ function stepWalk(dt) {
     walkPlace(w); sigWalkAt(w); try { wkGate57(w, ox, oz); } catch (e) { }
     if (guard && step > 0 && ox !== undefined && !pplStepOk(ox, oz, w.x, w.z)) {   // that step would be into a vehicle, or out in front of one still coming: stay put
       w.s = os; w.i = owi; if (w.sgS === osg && oi !== undefined) w.sgI = oi; w.px = opx; w.pz = opz; w.phx = ophx; w.phz = ophz; walkPlace(w); sigWalkAt(w); step = 0; w.hold = true; w.blk = (w.blk || 0) + kv;
+      /* v19.78: the vehicle in the way is itself waiting for this person: after 2 s they step back along their way (up to 6 m, onto free ground) and let it go */
+      if (w.blk > 2 && (w.pgB || 0) < 6 && w.s > 1.5 && w.cum && (fleetFacing(w.x, w.z) || carFacing(w.x, w.z))) { const kb = Math.min(0.3, w.s - 1), s0 = w.s, i0 = w.i; w.s -= kb; while (w.i > 0 && w.cum[w.i] > w.s) w.i--; walkPlace(w);
+        if (vehPenAt(w.x, w.z, PPL_LOOK) <= 0) { w.pgB = (w.pgB || 0) + kb; SAFE.pedBack = (SAFE.pedBack || 0) + kb; sigWalkAt(w); } else { w.s = s0; w.i = i0; walkPlace(w); sigWalkAt(w); } }
       // Remain in the same pedestrian corridor while blocked; do not teleport to a random street.
     } else w.blk = 0;
     dist += kv > 0 ? step * k / kv : 0; }
@@ -22240,8 +22278,13 @@ function pedBlocked(w) { // a jeepney, PUJ or car in the way right ahead (standi
 function pedGap(w, step) { // a pedestrian never steps into a vehicle; wait at the edge until the path is clear
   if (step <= 0 || w.hx === undefined) { w.gt = 0; return step; }
   const cur = vehPenAt(w.x, w.z, PPL_LOOK), nx = w.x + w.hx * step, nz = w.z + w.hz * step, next = vehPenAt(nx, nz, PPL_LOOK);
-  if (next > 0 && (cur <= 0 || next >= cur - 0.002)) { w.gt = TFX.clock; w.hold = true; return 0; }
-  w.gt = 0; return step;
+  if (next > 0 && (cur <= 0 || next >= cur - 0.002)) { w.gt = TFX.clock; w.hold = true;
+    /* v19.78: the jeepney (or car) is also waiting, for this person standing in its way: after 2 s the person steps back along their own way,
+       out of its path (up to 6 m, only onto free ground), and lets it go first. Before, both waited for each other for minutes. */
+    if (!w.pg0) w.pg0 = TFX.clock; if (TFX.clock - w.pg0 > 2 && (w.pgB || 0) < 6 && w.s > 1.5 && w.cum && (fleetFacing(w.x, w.z) || carFacing(w.x, w.z))) { const k = Math.min(0.3, w.s - 1), bx = w.x - w.hx * k, bz = w.z - w.hz * k;
+      if (vehPenAt(bx, bz, PPL_LOOK) <= 0) { w.pgB = (w.pgB || 0) + k; const s2 = w.s - k; while (w.i > 0 && w.cum[w.i] > s2) w.i--; SAFE.pedBack = (SAFE.pedBack || 0) + k; return -k; } }
+    return 0; }
+  w.pg0 = 0; if (w.pgB) w.pgB = Math.max(0, w.pgB - step); w.gt = 0; return step;
 }
 function sigWalk(w, kv) { // how far this student walks in kv seconds: waiting at the kerb of a crossing with lights until the green is theirs and there is time to get across
   const step = w.v * kv; if (!SIG.live) { w.hold = w.xing = false; return pedGap(w, step); }
@@ -22251,7 +22294,7 @@ function sigWalk(w, kv) { // how far this student walks in kv seconds: waiting a
   const go = (q, from) => !q.sg.pre && sigLamp(q.sg, q.gF) === 0 && sigLamp(q.sg, 1-q.gF) === 2 && sigLeft(q.sg, q.gF) >= (q.b + q.backB - from) / w.v + 1, nx = i + 1 < L.length && L[i + 1].a <= st.b + st.backB + 0.35 ? L[i + 1] : null;   // nx: a second crossing that begins before the first has ended, with nowhere to stand between them: both must be clear to start
   if (go(st, pos) && (!nx || go(nx, pos))) { w.xS = st; w.xN = nx; return step; }   // Enter only with enough WALK time and conflicting traffic held red
   w.hold = d < 0.5;
-  if (w.hold && st.backF < 8 && w.s > 1.5 && carFacing(w.x, w.z)) { const k = Math.min(0.3, w.s - 1); st.backF += k; const s2 = w.s - k; while (w.i > 0 && w.cum[w.i] > s2) w.i--; SAFE.kerbBack = (SAFE.kerbBack || 0) + 0.2; return -k; }   // v19.39: waiting in a car's way: step back out of the lane
+  if (w.hold && st.backF < 8 && w.s > 1.5 && (carFacing(w.x, w.z) || fleetFacing(w.x, w.z))) {   /* v19.78: and for a jeepney or PUJ waiting for them, as the people at the zebras already did */ const k = Math.min(0.3, w.s - 1); st.backF += k; const s2 = w.s - k; while (w.i > 0 && w.cum[w.i] > s2) w.i--; SAFE.kerbBack = (SAFE.kerbBack || 0) + 0.2; return -k; }   // v19.39: waiting in a car's way: step back out of the lane
   return Math.max(0, d);
 }
 function sigWalkAt(w) { // someone crossing at the lights walks over to the painted crossing, waits there, crosses on it, and comes back to their own line on the far side
@@ -31858,7 +31901,10 @@ function bikeFollow(r, step, kv) { // the rider ahead in the same lane: follow i
 /* ---- the stand-off at a crossing: a car stopped in front of a jeepney (no room beyond) waits for the jeepney's body to clear its path,
    and the jeepney cannot go through the car. After 10 s the jeepney backs up a couple of metres, into free road only, so the car can go. */
 function fleetMutual(v, H) { const c = v.mutCar; v.mutCar = null; const hb = v.hardBy;
-  if (hb && hb.person && hb.person.l && (hb.person.cb || (hb.person.sp || 0) < 0.3) && v.v < 1) { v.mutR = (v.mutR || 0) + H; if (v.mutR > 4 && !(v.rev > 0)) { v.mutR = 0; if (bikeBack(hb.person)) SAFE.bikeBack = (SAFE.bikeBack || 0) + 1; else { v.rev = 1.6; SAFE.jeepBack = (SAFE.jeepBack || 0) + 1; } } } else v.mutR = Math.max(0, (v.mutR || 0) - H * 0.25);   /* (creeping and stopping again still counts) */   /* a cyclist standing in its way (held by it, or at its own red light with the stop line in the jeepney's path): the cyclist steps back, else the jeepney backs up a little */
+  if (hb && hb.person && hb.person.l && (hb.person.cb || (hb.person.sp || 0) < 0.3) && v.v < 1) { v.mutR = (v.mutR || 0) + H; if (v.mutR > 4 && !(v.rev > 0)) { v.mutR = 0; const q = hb.person;
+      if ((q.cbT || 0) > 12 && !(q.aside > TFX.clock) && v.p) { /* v19.78: a long stand-off neither backing up could end: the cyclist walks the bike aside, out of the jeepney's way, for a few seconds, and it passes */
+        const la = -(hb.x - v.wx) * v.p.hz + (hb.z - v.wz) * v.p.hx, sd = la >= 0 ? 1 : -1, nx = -v.p.hz * sd, nz = v.p.hx * sd, hl = Math.hypot(q.hx || 0, q.hz || 0) || 1; q.dg = 2.7 * Math.sign((nx * -(q.hz || 0) + nz * (q.hx || 0)) / hl || 1); q.dgT = TFX.clock; q.aside = TFX.clock + 10; SAFE.bikeAside = (SAFE.bikeAside || 0) + 1; }
+      else if (bikeBack(q)) SAFE.bikeBack = (SAFE.bikeBack || 0) + 1; else { v.rev = 1.6; SAFE.jeepBack = (SAFE.jeepBack || 0) + 1; } } } else v.mutR = Math.max(0, (v.mutR || 0) - H * 0.25);   /* (creeping and stopping again still counts) */   /* a cyclist standing in its way (held by it, or at its own red light with the stop line in the jeepney's path): the cyclist steps back, else the jeepney backs up a little */
   if (c && !c.dead && v.v < 0.3 && c.v < 0.3 && c.why === 4) { v.mutT = (v.mutT || 0) + H; if (v.mutT > 10 && !(v.rev > 0)) { v.rev = 2.4; v.mutT = 0; SAFE.jeepBack = (SAFE.jeepBack || 0) + 1; } } else v.mutT = 0; }
 /* ---- people waiting at the kerb also step back for a jeepney or PUJ that is waiting for them (not only for cars), up to 4.5 m */
 function fleetFacing(x, z) { if (typeof FLEET === 'undefined' || !FLEET.grid) return false; const gx = Math.floor(x / 25), gz = Math.floor(z / 25);
