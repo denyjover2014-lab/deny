@@ -5819,7 +5819,7 @@ function pbcNeed(x, z, hx, hz, out) { /* the sideways move (out[0], out[1]) that
 function puvBikeClear(path) { try { if (!Array.isArray(path) || path.length < 4 || typeof LN === 'undefined') return path; pbcGrid();
     let P = []; const n0 = path.length;
     for (let i = 0; i < n0; i++) { const a = path[i], b = path[(i + 1) % n0], L = Math.hypot(b[0] - a[0], b[1] - a[1]), k = Math.max(1, Math.ceil(L / 4)); if (i === n0 - 1 && L > 30) { P.push([a[0], a[1]]); break; } for (let j = 0; j < k; j++) P.push([a[0] + (b[0] - a[0]) * j / k, a[1] + (b[1] - a[1]) * j / k]); }
-    const n = P.length, o = [0, 0]; let any = false;
+    const n = P.length, o = [0, 0]; let any = false; const P0 = P.map(p => p.slice());
     for (let pass = 0; pass < 6; pass++) { const D = new Array(n); let hit = 0;
       for (let i = 0; i < n; i++) { const p = P[(i - 1 + n) % n], q = P[(i + 1) % n], hl = Math.hypot(q[0] - p[0], q[1] - p[1]) || 1; const m = pbcNeed(P[i][0], P[i][1], (q[0] - p[0]) / hl, (q[1] - p[1]) / hl, o); D[i] = m ? [o[0], o[1], Math.abs(m)] : null; if (m) hit++; }
       if (!hit) break; any = true; PBC.m += pass === 0 ? hit : 0;
@@ -5828,7 +5828,26 @@ function puvBikeClear(path) { try { if (!Array.isArray(path) || path.length < 4 
       for (let i = 0; i < n; i++) { let b = null; for (let j = -4; j <= 4; j++) { const d = D[(i + j + n) % n]; if (d && (!b || d[2] > b[2])) b = d; } W[i] = b; }
       for (let i = 0; i < n; i++) { let sx = 0, sz = 0; for (let j = -3; j <= 3; j++) { const w = W[(i + j + n) % n]; if (w) { sx += w[0]; sz += w[1]; } } M[i] = [sx / 7, sz / 7]; }
       for (let i = 0; i < n; i++) { const m = M[i], d = D[i]; if (d) { const k = (m[0] * d[0] + m[1] * d[1]) / (d[2] * d[2]); if (k > 1) { m[0] = d[0]; m[1] = d[1]; } } P[i][0] += m[0]; P[i][1] += m[1]; } }
-    if (any) PBC.moved++; return any ? P : path; } catch (e) { console.warn('v19.47 bike clear', e); return path; } }
+    if (any) { PBC.moved++; pbcKeepSide(P0, P); } return any ? P : path; } catch (e) { console.warn('v19.47 bike clear', e); return path; } }
+/* v19.78: a bike lane may move a jeepney's line sideways, but never over the middle of a two-way street into the oncoming lane. On East Service
+   Road (Diversion Bridge, north end) the protected bike path pushed the northbound line 2-3 m west, onto the southbound one: loop 24 met loops
+   3-13 nose to nose there and both directions stood. Where the bike lane leaves too little room, the jeepney keeps to its own lane. */
+function puvEdgeGrid(G) { let eg = G._eg; if (eg) return eg; const H = Math.hypot, gc = G.GC || 30; eg = G._eg = new Map();   // (the same index puvDirectionCheck builds)
+  for (let u = 0; u < G.xs.length; u++) for (let k = G.start[u]; k < G.start[u + 1]; k++) { const v = G.to[k]; if (G.main && (!G.main[u] || !G.main[v])) continue;
+    const ux = G.xs[u], uz = G.zs[u], ex = G.xs[v] - ux, ez = G.zs[v] - uz, n = Math.max(1, Math.ceil(H(ex, ez) / (gc / 2))), seen = new Set();
+    for (let s = 0; s <= n; s++) { const key = (Math.floor((ux + ex * s / n) / gc) + 3000) * 10000 + Math.floor((uz + ez * s / n) / gc) + 3000; if (seen.has(key)) continue; seen.add(key); const a = eg.get(key); if (a) a.push(u, k); else eg.set(key, [u, k]); } }
+  return eg; }
+function pbcKeepSide(P0, P) { const G = typeof FR !== 'undefined' ? FR.G : null; if (!G || !G.grid || !G.ehw) return 0; const eg = puvEdgeGrid(G), gc = G.GC || 30, n = P.length, H = Math.hypot; let fixed = 0;
+  for (let i = 0; i < n; i++) { const a = P0[(i - 1 + n) % n], b = P0[(i + 1) % n], hl = H(b[0] - a[0], b[1] - a[1]); if (hl < 0.5) continue; const hx = (b[0] - a[0]) / hl, hz = (b[1] - a[1]) / hl, x = P0[i][0], z = P0[i][1];
+    const cx = Math.floor(x / gc), cz = Math.floor(z / gc); let best = null, bs = 1e9;
+    for (let ax = cx - 1; ax <= cx + 1; ax++) for (let az = cz - 1; az <= cz + 1; az++) { const L = eg.get((ax + 3000) * 10000 + az + 3000); if (!L) continue;
+      for (let q = 0; q < L.length; q += 2) { const u = L[q], k = L[q + 1], v = G.to[k], ux = G.xs[u], uz = G.zs[u], ex = G.xs[v] - ux, ez = G.zs[v] - uz, el = H(ex, ez); if (el < 0.1) continue;
+        const dot = (hx * ex + hz * ez) / el; if (Math.abs(dot) < 0.85) continue; const t = clamp(((x - ux) * ex + (z - uz) * ez) / (el * el), 0, 1), px = ux + ex * t, pz = uz + ez * t, d = H(x - px, z - pz), hw = G.ehw[k] || Math.min(G.hw[u] || 3, G.hw[v] || 3);
+        if (d > hw + 0.5) continue; const sc = d + 4 * (1 - Math.abs(dot)); if (sc < bs) { bs = sc; best = { px, pz, hw, two: frEdgeIx(G, v, u) >= 0 }; } } }
+    if (!best || !best.two || best.hw < 3.5) continue;   // a one-way street, or one too narrow for two lanes: no sides to keep
+    const nx = -hz, nz = hx, lb = (x - best.px) * nx + (z - best.pz) * nz, la = (P[i][0] - best.px) * nx + (P[i][1] - best.pz) * nz, need = clamp(best.hw * 0.5 - 1.0, 0.5, 1.4);
+    if (la < need && la < lb - 0.05) { const d = need - la; P[i][0] += nx * d; P[i][1] += nz * d; fixed++; } }
+  PBC.side = (PBC.side || 0) + fixed; return fixed; }
 function pbcLat(v, nl) { /* a unit pulling to the kerb, giving way or passing does not drift into a bike lane beside it */
   const p = v.p; if (!p || !PBC.g || v.mode === 'term' || Math.abs(nl) < 0.05) return nl; const o = [0, 0], at = l => pbcNeed(p.x - p.hz * l, p.z + p.hx * l, p.hx, p.hz, o) === 0;
   if (at(nl)) return nl; if (Math.abs(nl) <= Math.abs(v.lat) + 1e-4) return nl;   /* (already that far out: moving back in is never stopped) */
@@ -10359,7 +10378,7 @@ function cr69Force() { // make one happen near the view now (for testing and for
 
 /* ---------- the crash, as it happens ---------- */
 function cr69Start(q) { const c = q.c, M = c.cr || (c.cr = cr69Mind(c, 'driver')), st = (typeof talkStreet === 'function' ? talkStreet(c.fx, c.fz) : '') || '';
-  const S = { type: 'rc69', kind: q.kind, ph: 'pre', t: 0, A: c, B: q.ld, bodies: [], meshes: [], debris: [], people: [], crowd: [], units: [], talk: [], st0: st, street: st.replace(/\*$/, ''), at: st ? (st.endsWith('*') ? 'near ' : 'along ') + st.replace(/\*$/, '') : 'along the street', clk: SIM.t, msg: '', cx: c.fx, cz: c.fz, kit: [], steps: [], phys: {}, rep: false, called: false, mu: cr69Mu(), wet: cr69Wet(), id0: ++CR69.near };
+  const S = { type: 'rc69', kind: q.kind, ph: 'pre', t: 0, A: c, B: q.kind === 'rear' ? q.ld : null, /* v19.78: only a rear-end crash has a second vehicle; for a pedestrian, ld is just a car somewhere ahead (it had no driver record, and the scene failed on 'inj' / 'nm' when it came to 'driver B') */ bodies: [], meshes: [], debris: [], people: [], crowd: [], units: [], talk: [], st0: st, street: st.replace(/\*$/, ''), at: st ? (st.endsWith('*') ? 'near ' : 'along ') + st.replace(/\*$/, '') : 'along the street', clk: SIM.t, msg: '', cx: c.fx, cz: c.fz, kit: [], steps: [], phys: {}, rep: false, called: false, mu: cr69Mu(), wet: cr69Wet(), id0: ++CR69.near };
   // the lapse: why this driver is not looking, and for how long
   const why = M.phone ? 'phone' : M.drunk ? 'drunk' : M.tired > 0.6 ? 'tired' : M.hurry > 0.75 ? 'hurry' : 'radio', tr = { phone: 1.6 + Math.random() * 1.4, drunk: 1.4 + Math.random(), tired: 1.5 + Math.random() * 1.2, hurry: 0.9 + Math.random() * 0.5, radio: 1.2 + Math.random() * 0.8 }[why];
   S.why = why; S.tr = tr + 0.7;   // + the ordinary perception–reaction time once the hazard is noticed (about 0.7 s on top of the lapse; 1.5 s in all is the usual design value)
@@ -18465,14 +18484,25 @@ function buildCellBuildings(o) { const G = liveBuildings(calHeights(o, o.data.b.
    Flyover, and the East/West service roads beside the avenue) are cut back to the kerb as a square loads. One that would keep less than
    40 % of itself, or that the road would still run through, is left out. Done once per square, on the square's own data, so the
    building picker, the earthquake model and the site search all see the same buildings as the map. */
-const DIVCLR = { main: /^(Benigno S\. Aquino Jr\. Avenue|Ungka II Flyover)$/, svc: /Service Road/i, gap: 0.6, n: 0, cut: 0, gone: 0 };
+const DIVCLR = { line: 1, main: /^(Benigno S\. Aquino Jr\. Avenue|Ungka II Flyover)$/, svc: /Service Road/i, gap: 0.6, n: 0, cut: 0, gone: 0 };
 function divStrips(o, D) {
   const out = [], mains = [], svcs = [], seen = new Set();
   const take = (d) => { if (!d || !d.r || seen.has(d)) return; seen.add(d); const rn = d.rn || [];
     d.r.forEach((r, i) => { const nm = rn[i] || ''; const main = DIVCLR.main.test(nm); if (!main && !DIVCLR.svc.test(nm)) return; const f = r[2]; if (!f || f.length < 4) return; (main ? mains : svcs).push({ f, hw: r[0] / 2 }); }); };
   take(D); for (let dr = -1; dr <= 1; dr++) for (let dc = -1; dc <= 1; dc++) { if (!dr && !dc) continue; const k = cellKey(o.r + dr, o.c + dc), c = OSM.cells.get(k); take(c && c.data); if (typeof BUNDLE !== 'undefined' && BUNDLE.cells) take(BUNDLE.cells.get(k)); }
   const strip = (f, hw, list) => { for (let k = 0; k + 3 < f.length; k += 2) { const ax = f[k], az = f[k + 1], bx = f[k + 2], bz = f[k + 3], len = Math.hypot(bx - ax, bz - az); if (len < 0.05) continue; const w = hw + DIVCLR.gap; list.push({ ax, az, ux: (bx - ax) / len, uz: (bz - az) / len, len, hw: w, x0: Math.min(ax, bx) - w, x1: Math.max(ax, bx) + w, z0: Math.min(az, bz) - w, z1: Math.max(az, bz) + w }); } };
-  for (const m of mains) strip(m.f, m.hw, out); if (!out.length) return out;
+  for (const m of mains) strip(m.f, m.hw, out);
+  /* v19.78: and every street line vehicles drive on (the traced City Proper streets, the Diversion Bridge deck, loaded OpenStreetMap lines) within 150 m of
+     Diversion Road or the bridge: a building there may not stand on any of them either */
+  try { const corr = []; const add = P => { for (let k = 0; k + 1 < P.length; k++) corr.push([P[k][0], P[k][1], P[k + 1][0], P[k + 1][1]]); };
+    if (CITY.roads && CITY.roads[0]) add(CITY.roads[0].p); if (GM.diversionDeck && GM.lines[336] && GM.lines[336].pts) add(GM.lines[336].pts);
+    const inCorr = (x, z) => { for (const c of corr) if (distSeg(x, z, c[0], c[1], c[2], c[3]) < 150) return true; return false; };
+    let cx0 = 1e9, cx1 = -1e9, cz0 = 1e9, cz1 = -1e9; for (const b of D.b || []) { const f = b[1]; if (!f) continue; for (let k = 0; k < f.length; k += 2) { if (f[k] < cx0) cx0 = f[k]; if (f[k] > cx1) cx1 = f[k]; if (f[k + 1] < cz0) cz0 = f[k + 1]; if (f[k + 1] > cz1) cz1 = f[k + 1]; } }
+    for (const L of GM.lines || []) { if (!L || L.del || L.car === false || !L.pts || L.pts.length < 2 || !(L.hw >= 1.5)) continue;
+      let inBox = false, near = false; for (const p of L.pts) { if (p[0] > cx0 - 20 && p[0] < cx1 + 20 && p[1] > cz0 - 20 && p[1] < cz1 + 20) inBox = true; } if (!inBox) continue;
+      for (let k = 0; k < L.pts.length && !near; k += Math.max(1, Math.floor(L.pts.length / 6))) near = inCorr(L.pts[k][0], L.pts[k][1]); if (!near) near = inCorr(L.pts[L.pts.length - 1][0], L.pts[L.pts.length - 1][1]); if (!near) continue;
+      const f = []; for (const p of L.pts) f.push(p[0], p[1]); strip(f, L.hw, out); } } catch (e) { }
+  if (!out.length) return out;
   const nearMain = (x, z) => { for (const s of out) { if (x < s.x0 - 90 || x > s.x1 + 90 || z < s.z0 - 90 || z > s.z1 + 90) continue; const dx = x - s.ax, dz = z - s.az, t = clamp(dx * s.ux + dz * s.uz, 0, s.len); if (Math.hypot(dx - s.ux * t, dz - s.uz * t) < 90) return true; } return false; };
   const nMain = out.length; for (const v of svcs) { let near = false; for (let k = 0; k < v.f.length && !near; k += 2) near = nearMain(v.f[k], v.f[k + 1]); if (near) strip(v.f, v.hw, out); }
   return out;
@@ -18492,12 +18522,18 @@ function divClearCell(o, D) {
     if (!touch) for (const s of hit) { for (let t = 0; t <= s.len && !touch; t += 1.5) for (const l of [0, -s.hw + 0.1, s.hw - 0.1]) { const x = s.ax + s.ux * t - s.uz * l, z = s.az + s.uz * t + s.ux * l; if (x >= x0 && x <= x1 && z >= z0 && z <= z1 && inPoly(P, x, z)) { touch = true; break; } } if (touch) break; }
     if (!touch) { out.push(b); continue; }
     DIVCLR.n++;
-    // each corner standing in the road is moved out to the kerb, square to the road, on its own side
-    for (let pass = 0; pass < 3; pass++) for (const p of P) for (const s of hit) { const dx = p[0] - s.ax, dz = p[1] - s.az, t = dx * s.ux + dz * s.uz; if (t < -0.01 || t > s.len + 0.01) continue; const l = -dx * s.uz + dz * s.ux; if (Math.abs(l) >= s.hw - 0.05) continue; const sd = l >= 0 ? 1 : -1; p[0] = s.ax + s.ux * t - s.uz * sd * s.hw; p[1] = s.az + s.uz * t + s.ux * sd * s.hw; }
-    const A1 = area(P); let still = P.some(p => divInRoad(hit, p[0], p[1]));
-    if (!still) for (const s of hit) { for (let t = 0; t <= s.len && !still; t += 1.0) for (const l of [0, -s.hw * 0.5, s.hw * 0.5]) { const x = s.ax + s.ux * t - s.uz * l, z = s.az + s.uz * t + s.ux * l; if (x >= x0 && x <= x1 && z >= z0 && z <= z1 && inPoly(P, x, z)) { still = true; break; } } if (still) break; }
+    // cut along the kerb: for each piece of road it touches, keep the largest part of the building that lies outside that piece
+    // (beyond either kerb line, or past either end of it); what is left of a building the road runs through is the bigger side
+    const clipHalf = (Q, ax, az, nx, nz, c) => { const R = [], n = Q.length; for (let k = 0; k < n; k++) { const a = Q[k], b = Q[(k + 1) % n], da = (a[0] - ax) * nx + (a[1] - az) * nz - c, db = (b[0] - ax) * nx + (b[1] - az) * nz - c; if (da >= 0) R.push(a); if ((da >= 0) !== (db >= 0)) { const t = da / (da - db); R.push([a[0] + (b[0] - a[0]) * t, a[1] + (b[1] - a[1]) * t]); } } return R; };
+    let Q = P;
+    for (let pass = 0; pass < 2; pass++) for (const s of hit) { if (Q.length < 3) break; const inside = Q.some(p => { const dx = p[0] - s.ax, dz = p[1] - s.az, t = dx * s.ux + dz * s.uz; return t > 0.01 && t < s.len - 0.01 && Math.abs(-dx * s.uz + dz * s.ux) < s.hw - 0.01; }); let cross = false;
+      if (!inside) { for (let t = 0; t <= s.len && !cross; t += 1.0) for (const l of [0, -s.hw * 0.5, s.hw * 0.5]) { if (inPoly(Q, s.ax + s.ux * t - s.uz * l, s.az + s.uz * t + s.ux * l)) { cross = true; break; } } }
+      if (!inside && !cross) continue; const nx = -s.uz, nz = s.ux; let best = null, ba = -1;
+      for (const [hx, hz, c] of [[nx, nz, s.hw], [-nx, -nz, s.hw], [-s.ux, -s.uz, 0], [s.ux, s.uz, s.len]]) { const R = clipHalf(Q, s.ax, s.az, hx, hz, c); if (R.length < 3) continue; const a = area(R); if (a > ba) { ba = a; best = R; } }
+      Q = best || []; }
+    const A1 = Q.length >= 3 ? area(Q) : 0; const still = Q.length >= 3 && (Q.some(p => divInRoad(hit, p[0], p[1])));
     if (still || A1 < Math.max(12, 0.4 * A0)) { DIVCLR.gone++; continue; }
-    DIVCLR.cut++; const nb = b.slice(); nb[1] = [].concat(...P.map(p => [Math.round(p[0] * 10) / 10, Math.round(p[1] * 10) / 10])); out.push(nb); }
+    DIVCLR.cut++; const nb = b.slice(); nb[1] = [].concat(...Q.map(p => [Math.round(p[0] * 10) / 10, Math.round(p[1] * 10) / 10])); out.push(nb); }
   D.b = out;
 }
 function dropCellBuildings(o) { if (!o.bg) return; gLive.remove(o.bg); o.bg.traverse(x => { if (x.geometry) x.geometry.dispose(); }); o.bg = null; OSM.built--; }
@@ -22400,7 +22436,14 @@ function crossBuild(){
     sites.push({sg,x,z,ux:zb[2],uz:zb[3],nx:-zb[3],nz:zb[2],h:zb[4],grp,d,out});
   }
   sites.sort((a,b)=>a.d-b.d);
-  CROSS.sites=sites.slice(0,CROSS.maxSites);
+  /* v19.78: a crossing whose kerb (where people stand and wait for WALK) lies on another carriageway is left out. At the north end of the
+     Diversion Bridge, East Service Road runs beside the avenue: the waiting spot of a zebra across one landed in the lane of the other, and
+     the people waiting there for up to two minutes held every jeepney in that lane (vehicles never drive into a person). */
+  const crossInRoad=(x,z)=>{ for(const L of GM.lines||[]){ if(!L||L.del||L.car===false||!L.pts||L.pts.length<2)continue; const hw=L.hw||0; if(hw<1.2)continue; const P=L.pts;
+      for(let k=0;k+1<P.length;k++){ const a0=P[k],b0=P[k+1]; if(Math.min(a0[0],b0[0])-hw>x||Math.max(a0[0],b0[0])+hw<x||Math.min(a0[1],b0[1])-hw>z||Math.max(a0[1],b0[1])+hw<z)continue; if(distSeg(x,z,a0[0],a0[1],b0[0],b0[1])<hw-0.3)return true; } } return false; };
+  const okSites=sites.filter(s=>{ for(const dir of [-1,1])for(const lat of [-2,0,2]){ const off=s.h+1.7, x=s.x+s.nx*dir*off+s.ux*lat, z=s.z+s.nz*dir*off+s.uz*lat; if(crossInRoad(x,z))return false; } return true; });
+  CROSS.skipped=sites.length-okSites.length;
+  CROSS.sites=okSites.slice(0,CROSS.maxSites);
   for(let i=0;i<CROSS.sites.length;i++){
     const s=CROSS.sites[i];
     // Low kerb and tactile paving are placed OUTSIDE the carriageway.
