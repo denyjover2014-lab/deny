@@ -80,7 +80,10 @@ export function cityMesh(world) {
   M.model('ev_online', ['grid_ok'], ok => (ok ? ports : 0), { label: 'EV charging points working', note: `${world.ev.length} public sites from the app` });
   M.model('ev_load_kw', ['grid_ok', 'ev_util'], (ok, u) => (ok ? Math.round(kwMax * u) : 0), { unit: 'kW', label: 'EV charging load', note: 'typical ratings: DC 50 kW, AC 7.4 kW (assumption)' });
   M.model('shelter_power', ['grid_ok'], ok => (ok ? 'grid' : 'rooftop solar + EV battery backup'), { label: 'Shelter power' });
-  M.model('relief_mode', ['bridge_cap', 'wind_kt', 'rain_mmph', 'tide_m'], (b, w, r, t) => (b >= 0.5 ? 'road' : w < 35 && r < 30 ? 'air (PAF helicopter)' : t >= 0.8 ? 'sea (PN boat)' : 'wait for conditions'), { label: 'Relief mode' });
+  // the same limits the relief auction's bidders use: helicopter in wind under 35 kt and rain under 30 mm/h,
+  // boat (1.2 m draft) with at least 0.5 m under the keel at the wharf at this tide
+  const wharfDepth = Math.max(0, ...(world.wharves || []).map(w => w.depthAtMLLW));
+  M.model('relief_mode', ['bridge_cap', 'wind_kt', 'rain_mmph', 'tide_m'], (b, w, r, t) => (b >= 0.5 ? 'road' : w < 35 && r < 30 ? 'air (PAF helicopter)' : wharfDepth + t - 1.2 >= 0.5 ? 'sea (PN boat)' : 'wait for conditions'), { label: 'Relief mode' });
   return M.recompute();
 }
 

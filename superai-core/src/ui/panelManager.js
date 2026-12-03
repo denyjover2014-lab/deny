@@ -8,6 +8,7 @@ export const MODES = {
     { cmd: 'status Diversion', hint: 'Vehicles, queue and speed on Diversion Road (Benigno S. Aquino Jr. Ave)' },
     { cmd: 'go to Iloilo Bridge', hint: 'Fly the camera to a place, bridge, street or district' },
     { cmd: 'undo', hint: 'Reverse the fixes applied to the live city' },
+    { cmd: 'autopilot on', hint: 'The Traffic Doctor fixes lasting queues on its own and learns from the outcome' },
     { cmd: 'speed 4', hint: 'Run the simulation 4× real time' }] },
   environment: { label: 'Environment & Energy', cmds: [
     { cmd: 'rain 40 mm for 2 h', hint: 'The app water model: flood level, streets closed by the MMDA gauge, pumps' },
@@ -23,6 +24,9 @@ export const MODES = {
     { cmd: 'evacuate', hint: 'Walkers around the view go to the nearest open spaces, around buildings' },
     { cmd: 'why relief mode', hint: 'Why relief goes by air, sea or road' }] },
   studio: { label: 'Studio & Ops', cmds: [
+    { cmd: 'activity', hint: 'What every agent did, and what set it off' },
+    { cmd: 'what have you learned', hint: 'Fixes that work where, how far to trust predictions, learned phrases' },
+    { cmd: 'forget', hint: 'Clear what the SuperAI has learned on this computer' },
     { cmd: 'reset', hint: 'Scenario back to normal' },
     { cmd: 'llm on qwen2.5:3b', hint: 'Optional local LLM via Ollama (grounded by a guardrail)' },
     { cmd: 'llm off', hint: 'Rules-only Commander' },

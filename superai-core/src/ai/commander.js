@@ -6,6 +6,7 @@
 // Briefings carry the provenance of every line: Live, Historical, Estimated, Illustrative or Simulation.
 
 const NUM = /-?\d+(?:\.\d+)?/g;
+const FIXN = { 'green+': 'More green time', enforcer: 'A traffic enforcer', contra: 'Contraflow', steer: 'Steering routes away' };
 const ROMAN = ['0', 'I', 'II', 'III', 'IV', 'V', 'VI', 'VII', 'VIII', 'IX', 'X'];
 const peisRoman = I => ROMAN[Math.max(0, Math.min(10, Math.round(I)))];
 
@@ -20,6 +21,9 @@ export function groundedNumbers(text, toolResults) {
 export function parseIntent(text) {
   const t = String(text || '').trim(), s = t.toLowerCase();
   let m;
+  if (/^(activity|events?|what happened|what('s| is) happening|log)\b/.test(s)) return { kind: 'activity' };
+  if (/\b(what (have )?you learn\w*|learned|learnt|memory)\b/.test(s)) return { kind: 'learned' };
+  if ((m = s.match(/^autopilot\s*(on|off)?$/))) return { kind: 'autopilot', on: m[1] !== 'off' };
   if ((m = s.match(/^(?:why|explain)\s+(.+)$/))) return { kind: 'why', what: m[1] };
   const preset = /\b1948\b|lady caycay/.test(s) ? '1948' : /west panay|\bfault\b/.test(s) ? 'wpf' : /\bthrust\b/.test(s) ? 'thrust' : undefined;
   if ((m = s.match(/\b(?:m|mag(?:nitude)?\s*)(\d(?:\.\d)?)\b.*\b(?:quake|earthquake|lindol)\b|\b(?:quake|earthquake|lindol)\b.*\b(?:m|mag(?:nitude)?\s*)(\d(?:\.\d)?)\b/)))
@@ -41,12 +45,29 @@ export function parseIntent(text) {
 export class Commander {
   // tools: from makeTools; mesh: CausalMesh; actions: { setInputs(obj), goto(place), applyIntervention(id), startEvac() }; llm: optional async ({messages, tools}) => {tool_calls?, content?}
   // world: optional; with a prepared city (world.floodFx) the briefings use the whole-city models
-  constructor({ tools, mesh, actions = {}, llm = null, world = null }) { this.tools = tools; this.mesh = mesh; this.actions = actions; this.llm = llm; this.world = world; this.history = []; }
+  // bus, learner, agents: optional; with them every request is an event, its consequences are listed, and phrases are learned
+  constructor({ tools, mesh, actions = {}, llm = null, world = null, bus = null, learner = null, agents = null }) {
+    this.tools = tools; this.mesh = mesh; this.llm = llm; this.world = world; this.history = []; this.bus = bus; this.learner = learner; this.agents = agents; this.cause = null; this.pendingUnknown = null;
+    this.actions = actions;
+    if (bus && actions.setInputs) { const set = actions.setInputs; this.actions = { ...actions, setInputs: o => { set(o); bus.emit('scenario.set', o, { by: 'commander', cause: this.cause, text: 'Scenario: ' + Object.entries(o).map(([k, v]) => `${k.replace(/_/g, ' ')} ${v}`).join(', ') }); } }; }
+  }
 
   call(name, args) { const t = this.tools[name]; if (!t) return { value: null, note: `no tool ${name}` }; const r = t.run(args || {}); this.history.push({ tool: name, args, result: r }); return r; }
 
+  // how far to indent an event: its ancestors below `from` (or all of them), not counting the internal scenario.set hop
+  shown(e, from = null) { const ch = this.bus.chain(e.id); let i = from ? ch.findIndex(x => x.id === from) : 0; if (i < 0) i = 0; return ch.slice(i + (from ? 1 : 0), -1).filter(x => x.type !== 'scenario.set').length + (from ? 1 : 0); }
   async ask(text, opts = {}) {   // opts.at: [x, z] the place the person is looking at (for "evacuate")
-    const intent = parseIntent(text), b = this.brief(intent, opts);
+    let intent = parseIntent(text), learnedLine = null;
+    if (this.learner) {   // words it did not know: use what they meant last time; otherwise remember them until the next request works
+      if (intent.kind === 'unknown') { const r = this.learner.recall(text); if (r) { intent = parseIntent(r.command); learnedLine = `Understood "${text}" as "${r.command}" (learned from an earlier request).`; } else this.pendingUnknown = { text, at: Date.now() }; }
+      else if (this.pendingUnknown && Date.now() - this.pendingUnknown.at < 180000) { this.learner.learnPhrase(this.pendingUnknown.text, text); learnedLine = `I'll remember that "${this.pendingUnknown.text}" means "${text}".`; this.pendingUnknown = null; }
+    }
+    const req = this.bus ? this.bus.emit('request', { text, intent: intent.kind }, { by: 'person', text: `"${text}"` }) : null; this.cause = req;
+    const b = this.brief(intent, opts); this.cause = null;
+    if (learnedLine) b.lines.unshift({ text: learnedLine, provenance: 'Simulation' });
+    if (req && !['activity', 'learned'].includes(intent.kind)) { const C = this.bus.consequences(req.id).filter(e => e.type !== 'scenario.set' && e.text); b.chain = C.map(e => ({ type: e.type, by: e.by, text: e.text, level: e.level }));
+      for (const e of C.slice(0, 14)) b.lines.push({ text: `${'↳ '.repeat(Math.min(3, this.shown(e, req.id)))}${e.by}: ${e.text}`, provenance: e.provenance || 'Simulation', chain: true });
+      b.toolResults.chain = C.map(e => e.text); }
     if (!this.llm) return b;
     try { // the LLM may rephrase the briefing from the SAME tool results, nothing more
       // the model sees the tool results and the deterministic briefing built from them; every number it writes must come from those
@@ -179,6 +200,16 @@ export class Commander {
         break; }
       case 'fix': {
         title = 'Traffic Doctor';
+        if (this.agents) {   // through the agents: tested with what was learned, applied, then measured and learned from
+          const r = this.agents.doctorNow(this.cause), d = r && r.d;
+          if (!d) { L(r && r.busy ? 'The Traffic Doctor is busy with a test; ask again in a moment.' : 'No queue worth fixing right now.', 'Simulation'); res.fix = { value: { hotspot: null } }; break; }
+          L(`Worst queue: ${d.hot.name || 'link ' + d.hot.idx} (${d.hot.queue} vehicles standing), a ${d.ctx.split('|').join(', ')}.`, 'Simulation');
+          for (const t of d.tested) { const k = t.id.replace(/\d+$/, ''), pr = t.prior; L(`${t.label}: delay nearby ${t.delayChange > 0 ? '+' : ''}${Math.round(t.delayChange * 100)}%, citywide ${t.cityChange > 0 ? '+' : ''}${Math.round(t.cityChange * 100)}% in a ${this.agents.seconds || 30} s rollout${d.recommended[0] === t ? ' (applied)' : ''}${pr && pr.tested > 1 ? `; at places like this it has helped ${pr.helped} of ${pr.tested} times` : ''}.`, 'Simulation');
+            const tr = this.learner && this.learner.trust(k); if (tr && d.recommended[0] === t) L(`How far to trust that: past predictions for ${FIXN[k] || k} were off by ${Math.round(tr.meanErr * 100)} points on average, right direction ${Math.round(tr.agree * 100)}% of ${tr.n} times.`, 'Simulation'); }
+          for (const s2 of d.skipped) L(`Not tested: ${s2.label}; it never helped at places like this (${s2.prior ? s2.prior.tested : 0} tests).`, 'Simulation');
+          L(d.recommended.length ? 'I will measure the street a minute from now and learn from what really happened; "undo" reverses the fix.' : 'None of the tested fixes cut delay by a tenth; nothing applied.', 'Simulation');
+          res.fix = { value: { hotspot: d.hot.name, standing: d.hot.queue, tested: d.tested.map(t => ({ label: t.label, pct: Math.round(t.delayChange * 100), city: Math.round(t.cityChange * 100) })), skipped: d.skipped.map(x => x.label) } }; break;
+        }
         res.fix = this.call('simulateIntervention', { seconds: 60 }); const v = res.fix.value;
         if (!v.hotspot) { L('No queue worth fixing right now.', 'Simulation'); break; }
         L(`Worst queue: ${v.hotspot} (${v.standing} vehicles standing).`, 'Simulation');
@@ -201,8 +232,21 @@ export class Commander {
         L(v ? `${v.street}: ${v.vehicles} vehicles, ${v.standing} standing, ${v.meanKmh ?? '–'} km/h average.` : res.s.note, 'Simulation');
         break; }
       case 'reset': { act.setInputs && act.setInputs({ quake_mag: 0, rain_mmph: 0, rain_hours: 2, tide_m: 0.77, wind_kt: 8, grid_ok: true }); title = 'Back to normal'; L('All scenario inputs reset.', 'Simulation'); break; }
+      case 'activity': { title = 'Activity'; const E = this.bus ? this.bus.recent(40).filter(e => e.text && e.type !== 'scenario.set').slice(0, 18).reverse() : [];   // oldest first, so each chain reads downwards
+        if (!E.length) L('Nothing has happened yet.', 'Simulation'); for (const e of E) L(`${'↳ '.repeat(Math.min(3, this.shown(e)))}${e.by}: ${e.text}`, e.provenance || 'Simulation');
+        res.activity = { value: E.map(e => e.text) }; break; }
+      case 'learned': { title = 'What I have learned'; const S = this.learner ? this.learner.summary() : null;
+        if (!S || !S.tests && !S.phrases) { L('Nothing yet: I learn from every fix I test or apply, and from requests I first did not understand.', 'Simulation'); break; }
+        L(`${S.tests} What-If tests and ${S.outcomes} measured outcomes so far; ${S.phrases} phrases learned.`, 'Simulation');
+        for (const f of S.fixes.slice(0, 6)) L(`${FIXN[f.kind] || f.kind} at a ${f.ctx.split('|').join(', ')}: helped in ${f.helped} of ${f.tested} tests${f.applied ? `; applied ${f.applied}×, measured ${f.meanReal > 0 ? '+' : ''}${f.meanReal}% on average` : ''}.`, 'Simulation');
+        for (const a of S.accuracy) L(`Predictions for ${FIXN[a.kind] || a.kind}: off by ${a.meanErrPct} points on average; right direction ${a.agreePct}% of ${a.n}.`, 'Simulation');
+        for (const [p, c] of S.phraseList) L(`"${p}" means "${c}".`, 'Simulation');
+        res.learned = { value: S }; break; }
+      case 'autopilot': { title = 'Autopilot ' + (intent.on ? 'on' : 'off'); if (this.agents) this.agents.autopilot = intent.on;
+        L(intent.on ? 'The Traffic Doctor will test and apply fixes on its own when a queue lasts 20 s, at most once every 90 s, and learn from the outcome.' : 'The Traffic Doctor acts only when asked ("fix bottleneck").', 'Simulation'); break; }
       case 'why': case 'goto': return Commander.prototype.brief.call({ ...this, world: null, call: this.call.bind(this) }, intent, opts);
-      default: title = 'Not understood'; L('Try: "1948 earthquake", "M6.5 quake", "rain 50 mm for 3 h", "grid down", "EV status", "fix bottleneck", "relief", "evacuate", "status Diversion", "why flood level".', 'Simulation');
+      default: title = 'Not understood'; L('Try: "1948 earthquake", "M6.5 quake", "rain 50 mm for 3 h", "grid down", "EV status", "fix bottleneck", "relief", "evacuate", "status Diversion", "why flood level", "activity", "what have you learned".', 'Simulation');
+        if (this.learner) L('If you say it another way next, I will remember what you meant.', 'Simulation');
     }
     const toolResults = Object.fromEntries(Object.entries(res).map(([k, v]) => [k, v && v.value]));
     return { intent, title, lines, toolResults, arcs, by: 'rules' };

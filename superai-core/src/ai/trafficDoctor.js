@@ -35,12 +35,18 @@ export function proposeFixes(world, hot) {
 }
 
 // buildWorld mode (small worlds, from scratch) or state mode (the live city: rollouts start from `state`).
-export function diagnose({ buildWorld, stats, seed = 7, vehicles = 400, seconds = 150, minGain = 0.1, world, router, demand, state, capacity }) {
-  const hot = findHotspot(stats); if (!hot) return { hot: null, tested: [], recommended: [] };
+// learner (optional): tests the fixes that worked at places like this first, skips ones that never have, and
+// records every result so the next diagnosis knows more.
+export function diagnose({ buildWorld, stats, seed = 7, vehicles = 400, seconds = 150, minGain = 0.1, world, router, demand, state, capacity, learner = null, hot: given = null }) {
+  const hot = given || findHotspot(stats); if (!hot) return { hot: null, tested: [], recommended: [] };
   if (state) {
-    const fixes = proposeFixes(world, hot), focus = nearLinks(world.net, hot.idx, 600);
+    const ctx = learner ? learner.constructor.context(world, hot.idx) : '', kind = f => learner.constructor.kind(f.id);
+    let fixes = proposeFixes(world, hot), skipped = [];
+    if (learner) { skipped = fixes.filter(f => !learner.shouldTest(kind(f), ctx)); fixes = fixes.filter(f => !skipped.includes(f)).sort((a, b) => learner.score(kind(b), ctx) - learner.score(kind(a), ctx)); }
+    const focus = nearLinks(world.net, hot.idx, 600);
     const res = runRolloutsFromState({ world, router, demand, state, capacity, seconds, interventions: fixes, focus });
-    return { hot, baseline: res.baseline, tested: res.ranked, recommended: res.ranked.filter(r => r.delayChange <= -minGain), focus: focus.length };
+    if (learner) for (const r of res.ranked) { learner.recordTest(kind(r), ctx, r.delayChange, minGain); r.prior = learner.prior(kind(r), ctx); }
+    return { hot, ctx, baseline: res.baseline, tested: res.ranked, skipped: skipped.map(f => ({ id: f.id, label: f.label, prior: learner.prior(kind(f), ctx) })), recommended: res.ranked.filter(r => r.delayChange <= -minGain), focus: focus.length, focusLinks: focus };
   }
   const w0 = buildWorld(), fixes = proposeFixes(w0, hot), res = runRollouts({ buildWorld, seed, vehicles, seconds, interventions: fixes });
   return { hot, baseline: res.baseline, tested: res.ranked, recommended: res.ranked.filter(r => r.delayChange <= -minGain) };

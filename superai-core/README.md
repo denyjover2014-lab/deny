@@ -104,7 +104,41 @@ These are the app's relations. They are **not** an official PHIVOLCS ground-moti
 | **2. Causal Mesh** (brain worker) | `causalMesh.js`, `cityMesh.js` | One graph from rain, tide, quake, wind and the power grid, down to the flood level, closed streets, intensity, damage, bridges, EMS calls, pumps, EV chargers, shelter power and relief mode. Every value carries its provenance, and `explain(id)` returns the chain behind it. |
 | **Tier 1: swarm** (brain worker) | `swarm.js`, `trafficDoctor.js`, `whatIf.js` | A blackboard and a Contract-Net auction (road convoy, PAF helicopter, PN boat). The **Traffic Doctor** finds the worst queue and tests fixes in What-If rollouts **from the live street**: every candidate starts from the same saved state, runs 60 s and is undone. The fixes are more green, a traffic enforcer, contraflow, and steering routes away. A fix is applied only if it cuts nearby delay by at least 10%. `undo` reverses it. |
 | **Tier 2: Commander** (brain worker) | `commander.js`, `tools.js` | A fixed grammar turns a request into tool calls and a briefing. An optional local LLM can reword the briefing. A guardrail rejects any answer that contains a number that is not in the tool results or the rule-based briefing. |
+| **Event bus and agents** (brain worker) | `events.js`, `agents.js`, `learner.js` | Every activity is an event that names its cause, so one request can be followed down the whole chain (see below). |
 | **UI** | `src/ui/*` | Command bar (`/` or `Ctrl/Cmd+K`), four modes, one docked inspector, a KPI strip, and a provenance ribbon. |
+
+## Everything connected: events, agents and learning
+
+Every SuperAI activity is published on one event bus (`src/ai/events.js`). Each event records the event that caused it. Agents subscribe to the events they care about and answer with events of their own, so a request sets off a chain. The briefing lists the chain under the answer, and `activity` shows the recent chains.
+
+```
+person: "grid down"
+↳ watcher: Streets closed to light vehicles 218 → 220.1 km
+↳ ↳ router: Routes to 25 destinations recomputed around the closures
+↳ watcher: Power grid down
+↳ ↳ energy: Pumps 0 of 7, EV chargers off, shelters on rooftop solar + EV battery backup
+```
+
+| Agent | Listens to | Does |
+|---|---|---|
+| Watcher | every scenario change | Compares the Causal Mesh before and after, and publishes what changed: `quake.felt`, `bridge.closed`/`opened`, `flood.rising`/`receding`, `roads.closed`, `grid.down`/`up`, `relief.mode` |
+| Router | bridges, road closures | Recomputes every route tree once per cause |
+| Energy | grid down / up | Pumps, EV chargers, shelter power |
+| EMS | quake, road closures | Expected calls per hour |
+| Relief | bridge closed, quake VII+ | Runs the relief auction City Hall → Mandurriao |
+| Evacuation | quake 7.5+ | Advises people to go to open spaces |
+| Traffic watcher + Doctor (autopilot) | live traffic every half second | A queue that lasts 20 s calls the Doctor (at most once per 90 s). It tests fixes from the live state, applies one only if it clears the 10% bar, then measures the street from 50 to 60 s later |
+| Learner | fix tests and outcomes | Records what happened (below) |
+
+A chain is cut at depth 8, an agent never hears its own events, and an agent that throws becomes an `agent.error` event instead of breaking the chain.
+
+**What it learns** (`src/ai/learner.js`, saved in the browser's localStorage and restored on the next visit):
+
+* **Which fixes work where.** Places are grouped by kind: signal, free junction or plain street; main road or side street; number of lanes. For each fix kind at each kind of place, the learner counts the What-If tests and how many helped. The Doctor tests the best record first. It stops testing a fix that failed at least 4 times and never helped at that kind of place, but still retries it 1 time in 5.
+* **How far to trust a prediction.** For each applied fix, the learner compares the What-If prediction with the change it measured on the live street. The briefing reports the average error and how often the direction was right.
+* **New wordings.** When a request is not understood and the next one is, the learner remembers that the two mean the same thing. Close wordings match too (60% of words shared).
+
+Limits: the outcome is measured on the one street that was queuing, by standing vehicles, and other traffic changes during the same minute. Treat it as a signal that builds up over many fixes, not as proof from one.
 
 ## Commands
 
@@ -120,6 +154,10 @@ These are the app's relations. They are **not** an official PHIVOLCS ground-moti
 | `status Diversion`, `status Ledesma` | Vehicles, standing and mean km/h on a street. "Diversion" means Benigno S. Aquino Jr. Avenue. |
 | `go to Jaro`, `go to Iloilo Bridge`, `go to SM City` | Moves the camera. It knows districts, named places, gates, bridges, chargers, pumps and street names. |
 | `why flood level`, `why relief mode`, `mesh` | The causal chain, or the whole mesh. |
+| `activity` | The recent event chains, oldest first. |
+| `what have you learned` | Fix records by kind of place, prediction accuracy, learned wordings. |
+| `autopilot on`, `autopilot off` | Lets the Traffic Doctor act on live queues by itself (on by default). Its actions show as notices. |
+| `forget` | Clears the learned memory. |
 | `speed 4`, `pause`, `reset`, `llm on qwen2.5:3b [url]`, `llm off` | Local commands. |
 
 ## The LLM tier with a real model
@@ -137,7 +175,14 @@ The script asks six questions and prints each answer, and whether it passed the 
 
 ## Verified (in this repository)
 
-* **Tests:** `npm test` runs 37 tests. The 12 city tests check:
+* **Tests:** `npm test` runs 48 tests.
+  * The 11 agent tests check:
+    * the bus's chains, depth limit and error events;
+    * the learner's pruning, scoring, accuracy and phrases, plus save and load;
+    * on the whole city: grid down while raining sets off the energy and router agents; the 1948 quake sets off bridge closures, EMS, relief and evacuation advice;
+    * a new wording is learned;
+    * the autopilot finds a live queue, tests fixes and records what it learned.
+  * The 12 city tests check:
   * the network is connected, with estimated signals;
   * routes go around a closed bridge and come back when it reopens;
   * 1,500 vehicles keep moving for five minutes with routed trips;
@@ -153,6 +198,9 @@ The script asks six questions and prints each answer, and whether it passed the 
 * **Headless Chromium:** the built file, opened from `file://` with software WebGL (SwiftShader):
   * The city is built in about 1.5 s in the sim worker and 1.4 s in the brain worker. The simulation keeps real time.
   * About 15 draw calls. Every command above produces a briefing, with no console errors.
+  * The autopilot worked on its own in a 7-minute run at ×4. It found a queue on Zamora Street and applied contraflow (What-If −16%). It measured −67% a minute later and saved what it learned.
+  * The memory survived a reload: a learned wording still worked afterwards. `forget` cleared it.
+  * After loading, no main-thread task took longer than about 150 ms. On this software renderer, the long tasks are frames.
   * It draws 12–15 fps here, on a CPU renderer drawing 1.26 million building vertices. A real GPU is much faster, but that was not measured here.
 
 ## Not done yet

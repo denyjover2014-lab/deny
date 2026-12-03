@@ -8,16 +8,25 @@ import { Blackboard } from './swarm.js';
 import { makeTools } from './tools.js';
 import { proposeFixes } from './trafficDoctor.js';
 import { Commander, ollamaLLM } from './commander.js';
+import { EventBus } from './events.js';
+import { Learner } from './learner.js';
+import { wireAgents } from './agents.js';
 
-let world, mesh, router, demand, tools, commander, places = [], stats = [], crowd = [], liveState = null, llm = null;
+let world, mesh, router, demand, tools, commander, agents, learner, places = [], stats = [], crowd = [], liveState = null, llm = null, simT = 0, memT = 0;
+const bus = new EventBus(); bus.clock = () => simT;
 const board = new Blackboard(), applied = new Map();
 
-function init({ city, capacity = 3000 }) {
+function init({ city, capacity = 3000, memory = null }) {
   const t0 = performance.now();
   world = prepareCity(buildCity(city)); mesh = cityMesh(world);
   router = new Router(world.net, world.dests.map(d => d.link)); demand = makeDemand(world);
   tools = makeTools({ world, mesh, getStats: () => stats, getState: () => liveState, router, demand, capacity, evacBottlenecks: () => crowd });
-  commander = new Commander({ tools, mesh, actions, world });
+  learner = new Learner(memory);
+  agents = wireAgents({ bus, mesh, world, router, demand, tools, actions, learner, getState: () => liveState, getStats: () => stats, capacity, seconds: 30 });
+  commander = new Commander({ tools, mesh, actions, world, bus, learner, agents });
+  // every event goes to the page (activity feed, toasts for what the agents did on their own); memory is saved there
+  bus.on('*', e => { postMessage({ type: 'event', e: { id: e.id, type: e.type, by: e.by, text: e.text, cause: e.cause, depth: e.depth, t: Math.round(e.t), provenance: e.provenance } });
+    if (learner.dirty && Date.now() - memT > 2000) { memT = Date.now(); postMessage({ type: 'memory', memory: learner.export() }); } }, 'page');
   places = placeList();
   postMessage({ type: 'mesh', nodes: meshView() });
   postMessage({ type: 'brainReady', ms: Math.round(performance.now() - t0), places: places.length });
@@ -60,13 +69,17 @@ onmessage = async e => {
   const m = e.data;
   if (m.type === 'init') init(m);
   else if (!world) return;
-  else if (m.type === 'stats') { stats = m.stats; crowd = m.crowd || []; board.write('links', stats, { by: 'tier0' }); if (++refreshT % 2 === 0) { router.setMeasured(stats); router.refreshOne(); } }
+  else if (m.type === 'stats') { stats = m.stats; crowd = m.crowd || []; simT = m.t || simT; board.write('links', stats, { by: 'tier0' }); if (++refreshT % 2 === 0) { router.setMeasured(stats); router.refreshOne(); }
+    agents.tick(stats, crowd, simT); if (agents.pending.length) setTimeout(() => agents.runPending(), 0); }
+  else if (m.type === 'simEvent') bus.emit(m.kind, m.data || {}, { by: m.by || 'simulation', text: m.text || '' });
   else if (m.type === 'state') liveState = m.state;
   else if (m.type === 'llm') { llm = m.on ? ollamaLLM({ url: m.url, model: m.model }) : null; postMessage({ type: 'llm', on: !!llm, model: m.model }); }
-  else if (m.type === 'undo') { for (const u of applied.values()) u(); applied.clear(); }
+  else if (m.type === 'undo') { const n = applied.size; for (const u of applied.values()) u(); applied.clear(); if (agents.watch) agents.watch = null; if (n) bus.emit('fix.undone', { n }, { by: 'person', text: `${n} live fix${n > 1 ? 'es' : ''} undone` }); }
+  else if (m.type === 'forget') { learner.reset(); postMessage({ type: 'memory', memory: learner.export() }); bus.emit('memory.cleared', {}, { by: 'person', text: 'Learned memory cleared' }); }
   else if (m.type === 'ask') {
     const t0 = performance.now(); commander.llm = llm;
     const b = await commander.ask(m.text, { at: m.at });
+    if (learner.dirty) postMessage({ type: 'memory', memory: learner.export() });
     postMessage({ type: 'briefing', id: m.id, briefing: { title: b.title, lines: b.lines, arcs: b.arcs, by: b.by, summary: b.summary, intent: b.intent }, ms: Math.round(performance.now() - t0) });
   }
   else if (m.type === 'meshView') postMessage({ type: 'mesh', nodes: meshView() });
