@@ -1,0 +1,21 @@
+{
+  "name": "superai-core",
+  "version": "0.1.0",
+  "private": true,
+  "type": "module",
+  "description": "SuperAI-first core for Iloilo City 3D Mobility: worker ECS simulation, spatial hash, causal mesh, three-tier AI, command-bar UI. Builds to one offline HTML file.",
+  "scripts": {
+    "dev": "vite",
+    "build": "vite build",
+    "test": "vitest run",
+    "bench": "node test/bench.mjs"
+  },
+  "dependencies": {
+    "three": "0.169.0"
+  },
+  "devDependencies": {
+    "vite": "^6.3.5",
+    "vite-plugin-singlefile": "^2.2.0",
+    "vitest": "^3.2.4"
+  }
+}

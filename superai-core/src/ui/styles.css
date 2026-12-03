@@ -1,0 +1,66 @@
+/* One stacking scale, one set of tokens. No component picks its own z-index number. */
+:root {
+  --z-map: 0; --z-hud: 10; --z-dock: 20; --z-toast: 40; --z-command: 50;
+  --bg: #0f1720; --panel: rgba(15, 23, 32, .92); --line: #263241; --fg: #e6edf3; --muted: #8b98a7; --accent: #22d3ee;
+  --live: #2f9e44; --hist: #1c7ed6; --est: #f59f00; --illus: #ae3ec9; --sim: #868e96;
+  --radius: 10px; --gap: 10px; --font: system-ui, -apple-system, "Segoe UI", Roboto, sans-serif;
+}
+* { box-sizing: border-box; }
+html, body { margin: 0; height: 100%; overflow: hidden; background: var(--bg); color: var(--fg); font: 13px/1.4 var(--font); }
+button { font: inherit; color: inherit; background: #1b2633; border: 1px solid var(--line); border-radius: 7px; padding: 5px 10px; cursor: pointer; }
+button:hover { border-color: var(--accent); }
+button[aria-pressed="true"] { background: #0e3a44; border-color: var(--accent); }
+kbd { font: 11px ui-monospace, monospace; border: 1px solid var(--line); border-bottom-width: 2px; border-radius: 4px; padding: 0 4px; color: var(--muted); }
+
+/* Layout: map fills the screen; the top bar, KPI strip, dock and ribbon are grid areas, never floating boxes. */
+#app { position: fixed; inset: 0; display: grid; grid-template: "top top" auto "map dock" minmax(0, 1fr) "rib rib" auto / minmax(0, 1fr) 340px; }
+#app.dock-closed { grid-template-columns: minmax(0, 1fr) 0; }
+#gl { grid-area: map; width: 100%; height: 100%; min-height: 0; display: block; z-index: var(--z-map); }
+
+#top { grid-area: top; display: flex; align-items: center; gap: var(--gap); padding: 6px 10px; background: var(--panel); border-bottom: 1px solid var(--line); z-index: var(--z-hud); }
+#top .brand { font-weight: 700; letter-spacing: .2px; }
+#modes { display: flex; gap: 4px; }
+#ask { flex: 1; min-width: 150px; max-width: 520px; text-align: left; color: var(--muted); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+#kpis { display: flex; gap: 14px; margin-left: auto; min-width: 0; overflow: hidden; font-variant-numeric: tabular-nums; }
+#kpis b { color: var(--fg); font-weight: 600; }
+#kpis span { color: var(--muted); white-space: nowrap; }
+
+/* The single docked inspector: one panel, its content swaps by what is selected. */
+#dock { grid-area: dock; overflow: auto; background: var(--panel); border-left: 1px solid var(--line); padding: 12px; z-index: var(--z-dock); }
+#app.dock-closed #dock { display: none; }
+#dock h2 { margin: 0 0 4px; font-size: 15px; }
+#dock .by { color: var(--muted); font-size: 11px; margin-bottom: 8px; }
+#dock .line { display: flex; gap: 8px; align-items: flex-start; padding: 6px 0; border-bottom: 1px solid var(--line); }
+#dock .hint { color: var(--muted); }
+#dock .row { display: flex; justify-content: space-between; gap: 8px; padding: 3px 0; }
+#dock .row .v { font-variant-numeric: tabular-nums; }
+#dock .quick { display: flex; flex-wrap: wrap; gap: 6px; margin: 10px 0; }
+.prov { flex: none; font-size: 10px; font-weight: 700; text-transform: uppercase; letter-spacing: .4px; padding: 1px 6px; border-radius: 999px; color: #fff; background: var(--sim); }
+.prov.Live { background: var(--live); } .prov.Historical { background: var(--hist); } .prov.Estimated { background: var(--est); }
+.prov.Illustrative { background: var(--illus); } .prov.Simulation { background: var(--sim); }
+
+/* Provenance ribbon: always says where the numbers on screen come from. */
+#ribbon { grid-area: rib; display: flex; gap: 12px; align-items: center; padding: 4px 10px; background: var(--panel); border-top: 1px solid var(--line); font-size: 11px; color: var(--muted); z-index: var(--z-hud); }
+#ribbon .sp { margin-left: auto; }
+
+/* Command bar (Cmd/Ctrl+K or /) */
+#cmd { position: fixed; inset: 0; display: none; align-items: flex-start; justify-content: center; padding-top: 12vh; background: rgba(0, 0, 0, .35); z-index: var(--z-command); }
+#cmd.open { display: flex; }
+#cmd .box { width: min(640px, 92vw); background: var(--panel); border: 1px solid var(--line); border-radius: var(--radius); box-shadow: 0 20px 60px rgba(0, 0, 0, .5); overflow: hidden; }
+#cmd input { width: 100%; padding: 14px 16px; font: 16px var(--font); color: var(--fg); background: transparent; border: 0; border-bottom: 1px solid var(--line); outline: none; }
+#cmd ul { list-style: none; margin: 0; padding: 4px; max-height: 50vh; overflow: auto; }
+#cmd li { display: flex; justify-content: space-between; gap: 10px; padding: 8px 12px; border-radius: 7px; cursor: pointer; }
+#cmd li small { color: var(--muted); }
+#cmd li[aria-selected="true"] { background: #0e3a44; }
+
+#toast { position: fixed; left: 50%; bottom: 44px; transform: translateX(-50%); display: flex; flex-direction: column; gap: 6px; align-items: center; z-index: var(--z-toast); pointer-events: none; }
+#toast div { background: var(--panel); border: 1px solid var(--line); border-radius: 8px; padding: 6px 12px; }
+
+@media (max-width: 760px) {
+  #app { grid-template: "top" auto "map" minmax(0, 1fr) "dock" 38vh "rib" auto / minmax(0, 1fr); }
+  #app.dock-closed { grid-template-rows: auto minmax(0, 1fr) 0 auto; }
+  #top .brand, #modes button:not([aria-pressed="true"]) { display: none; }
+  #ribbon, #top { flex-wrap: wrap; }
+  #kpis span:nth-child(n+3) { display: none; }
+  #dock { border-left: 0; border-top: 1px solid var(--line); }
+}

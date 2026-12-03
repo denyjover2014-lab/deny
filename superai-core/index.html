@@ -1,0 +1,30 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Iloilo City 3D Mobility — SuperAI Core</title>
+</head>
+<body>
+  <div id="app">
+    <header id="top">
+      <span class="brand">Iloilo SuperAI</span>
+      <nav id="modes" aria-label="Modes"></nav>
+      <button id="ask" title="Ask or command (/ or Ctrl+K)">Ask or command… <kbd>/</kbd></button>
+      <div id="kpis" aria-live="polite"></div>
+      <button id="dock-t" title="Show or hide the inspector">Inspector</button>
+    </header>
+    <canvas id="gl"></canvas>
+    <aside id="dock" aria-label="Inspector"></aside>
+    <footer id="ribbon">
+      <span>Data:</span>
+      <span class="prov Live">Live</span><span class="prov Historical">Historical</span><span class="prov Estimated">Estimated</span>
+      <span class="prov Illustrative">Illustrative</span><span class="prov Simulation">Simulation</span>
+      <span class="sp">Road layout and places in this demo are illustrative; drop in your own GeoJSON (see README).</span>
+    </footer>
+  </div>
+  <div id="cmd"></div>
+  <div id="toast"></div>
+  <script type="module" src="/src/main.js"></script>
+</body>
+</html>
