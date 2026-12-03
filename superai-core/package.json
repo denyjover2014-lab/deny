@@ -3,12 +3,14 @@
   "version": "0.1.0",
   "private": true,
   "type": "module",
-  "description": "SuperAI-first core for Iloilo City 3D Mobility: worker ECS simulation, spatial hash, causal mesh, three-tier AI, command-bar UI. Builds to one offline HTML file.",
+  "description": "SuperAI-first core for Iloilo City 3D Mobility: the whole city in a worker ECS with route planning, the app-calibrated flood/quake/energy models in a Causal Mesh, a three-tier AI and a command-bar UI. Builds to one offline HTML file.",
   "scripts": {
     "dev": "vite",
     "build": "vite build",
     "test": "vitest run",
-    "bench": "node test/bench.mjs"
+    "bench": "node test/bench.mjs",
+    "extract-city": "python3 tools/extract-city.py ../iloilo-city-3d-mobility-v19.77-fixes.html src/data/city/iloilo.json",
+    "llm-check": "node tools/llm-check.mjs"
   },
   "dependencies": {
     "three": "0.169.0"

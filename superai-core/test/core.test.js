@@ -191,3 +191,16 @@ describe('regressions found in the browser run', () => {
     for (const t of ['evacuate', 'evacuation now', 'bakwit']) expect(parseIntent(t).kind).toBe('evac');
   });
 });
+
+describe('spatial hash, hashed buckets for a city-sized grid', () => {
+  it('gives the same neighbours as brute force when cells share buckets', () => {
+    const r = mulberry32(5), n = 4000, xs = new Float32Array(n), zs = new Float32Array(n);
+    for (let i = 0; i < n; i++) { xs[i] = -9000 + r() * 12000; zs[i] = -10000 + r() * 12000; }
+    const H = new SpatialHash({ cell: 5, minX: -9200, minZ: -10200, maxX: 3400, maxZ: 2000, capacity: n }); H.build(xs, zs, n);
+    expect(H.hashed).toBe(true); expect(H.start.length).toBe(65537);
+    for (let q = 0; q < 200; q++) { const i = Math.floor(r() * n), x = xs[i] + (r() - 0.5) * 6, z = zs[i] + (r() - 0.5) * 6, R = 1 + r() * 9, got = new Set(), want = new Set();
+      H.forEachNear(x, z, R, j => { if (got.has(j)) throw new Error('duplicate'); if (Math.hypot(xs[j] - x, zs[j] - z) <= R) got.add(j); });
+      for (let j = 0; j < n; j++) if (Math.hypot(xs[j] - x, zs[j] - z) <= R) want.add(j);
+      expect([...got].sort()).toEqual([...want].sort()); }
+  });
+});

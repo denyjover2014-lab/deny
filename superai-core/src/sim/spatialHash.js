@@ -9,29 +9,34 @@ export class SpatialHash {
     this.minZ = minZ;
     this.cols = Math.max(1, Math.ceil((maxX - minX) / cell));
     this.rows = Math.max(1, Math.ceil((maxZ - minZ) / cell));
-    const cells = this.cols * this.rows;
+    // a city-sized grid of small cells would need millions of buckets: above 2^18 cells, cells share
+    // 2^16 hashed buckets and queries check each item's own cell, so memory stays small and results exact
+    this.hashed = this.cols * this.rows > 262144; this.mask = 65535;
+    const cells = this.hashed ? 65536 : this.cols * this.rows;
     this.start = new Int32Array(cells + 1);
     this.count = new Int32Array(cells);
     this.items = new Int32Array(capacity);
-    this.cellOf = new Int32Array(capacity);
+    this.cellOf = new Int32Array(capacity); this.realCell = new Int32Array(capacity);
     this.n = 0;
   }
 
-  key(x, z) {
+  cellIndex(x, z) {
     let c = Math.floor((x - this.minX) / this.cell);
     let r = Math.floor((z - this.minZ) / this.cell);
     if (c < 0) c = 0; else if (c >= this.cols) c = this.cols - 1;
     if (r < 0) r = 0; else if (r >= this.rows) r = this.rows - 1;
     return r * this.cols + c;
   }
+  bucket(cellIx) { return this.hashed ? (Math.imul(cellIx, 0x9E3779B1) >>> 16) & this.mask : cellIx; }
+  key(x, z) { return this.bucket(this.cellIndex(x, z)); }
 
   build(xs, zs, n, active) {
-    if (n > this.items.length) { this.items = new Int32Array(n * 2); this.cellOf = new Int32Array(n * 2); }
+    if (n > this.items.length) { this.items = new Int32Array(n * 2); this.cellOf = new Int32Array(n * 2); this.realCell = new Int32Array(n * 2); }
     this.n = n;
     const count = this.count; count.fill(0);
     for (let i = 0; i < n; i++) {
       if (active && !active[i]) { this.cellOf[i] = -1; continue; }
-      const k = this.key(xs[i], zs[i]); this.cellOf[i] = k; count[k]++;
+      const ci = this.cellIndex(xs[i], zs[i]), k = this.bucket(ci); this.realCell[i] = ci; this.cellOf[i] = k; count[k]++;
     }
     const start = this.start; let acc = 0;
     for (let k = 0; k < count.length; k++) { start[k] = acc; acc += count[k]; }
@@ -47,8 +52,9 @@ export class SpatialHash {
     const c0 = Math.max(0, Math.floor((x - r - this.minX) / this.cell)), c1 = Math.min(this.cols - 1, Math.floor((x + r - this.minX) / this.cell));
     const r0 = Math.max(0, Math.floor((z - r - this.minZ) / this.cell)), r1 = Math.min(this.rows - 1, Math.floor((z + r - this.minZ) / this.cell));
     for (let row = r0; row <= r1; row++) for (let col = c0; col <= c1; col++) {
-      const k = row * this.cols + col, s = this.start[k], e = this.start[k + 1];
-      for (let j = s; j < e; j++) f(this.items[j]);
+      const ci = row * this.cols + col, k = this.bucket(ci), s = this.start[k], e = this.start[k + 1];
+      if (this.hashed) { for (let j = s; j < e; j++) { const it = this.items[j]; if (this.realCell[it] === ci) f(it); } }
+      else for (let j = s; j < e; j++) f(this.items[j]);
     }
   }
 }

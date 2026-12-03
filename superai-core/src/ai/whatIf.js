@@ -24,3 +24,23 @@ export function runRollouts({ buildWorld, seed = 7, vehicles = 400, warmup = 60,
   results.sort((a, b) => a.score - b.score);
   return { baseline: base, ranked: results, seed, seconds };
 }
+
+// Rollouts from the live street: every candidate starts from the same saved state (positions, speeds,
+// routes, signals, random-number position), runs `seconds` with its fix, then the fix is undone. Delay is
+// measured on the `focus` links around the problem (and citywide, so a fix that only moves the queue shows).
+export function runRolloutsFromState({ world, router, demand, state, capacity, seconds = 60, interventions = [], focus = null }) {
+  const one = iv => {
+    const undo = iv ? iv.apply(world, { router }) : null;
+    const eng = new SimEngine(world.net, { capacity: capacity || state.kind.length, seed: 1, vehicles: state.targetVehicles, bounds: world.bounds, router, demand });
+    eng.importState(state); const d0 = eng.kpi.delay, e0 = eng.kpi.exited;
+    eng.run(seconds);
+    let local = 0; if (focus) for (const l of focus) local += eng.linkDelay[l];
+    const k = { delay: focus ? local : eng.kpi.delay - d0, cityDelay: eng.kpi.delay - d0, exited: eng.kpi.exited - e0, stoppedShare: eng.kpi.stoppedShare, meanSpeed: eng.kpi.meanSpeed };
+    if (undo) undo();
+    return { id: iv ? iv.id : 'baseline', label: iv ? iv.label : 'No change', kpi: k, score: k.delay + 0.25 * k.cityDelay };
+  };
+  const base = one(null), results = interventions.map(one);
+  for (const r of results) { r.delayChange = base.kpi.delay ? (r.kpi.delay - base.kpi.delay) / base.kpi.delay : 0; r.cityChange = base.kpi.cityDelay ? (r.kpi.cityDelay - base.kpi.cityDelay) / base.kpi.cityDelay : 0; r.better = r.score < base.score; }
+  results.sort((a, b) => a.score - b.score);
+  return { baseline: base, ranked: results, seconds };
+}

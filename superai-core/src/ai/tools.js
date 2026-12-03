@@ -7,13 +7,14 @@ import { diagnose } from './trafficDoctor.js';
 const r1 = v => Math.round(v * 10) / 10;
 
 export function makeTools(ctx) {
-  // ctx: { world, mesh, getStats(), buildWorld, seed, vehicles }
+  // ctx: { world, mesh, getStats(), buildWorld, seed, vehicles } or, for the live city, { world, mesh, getStats(), getState(), router, demand, capacity }
   const T = {
     queryCorridorState: {
       description: 'Vehicles, mean speed (km/h), standing queue and density on the links of a named street.',
       params: { name: 'string (street name, partial match)' },
       run: ({ name = '' } = {}) => {
-        const q = String(name).toLowerCase(), S = ctx.getStats().filter(s => !q || (s.name || '').toLowerCase().includes(q));
+        const ALIAS = { diversion: 'benigno s. aquino', 'aquino ave': 'benigno s. aquino', 'diversion road': 'benigno s. aquino' };   // the names people use vs the OSM names
+        const q0 = String(name).toLowerCase().trim(), q = ALIAS[q0] || ALIAS[q0.replace(/ (rd|road)$/, '')] || q0, S = ctx.getStats().filter(s => !q || (s.name || '').toLowerCase().includes(q));
         if (!S.length) return { value: null, provenance: PV.SIM, source: 'simulation', note: `no street matching "${name}"` };
         const n = S.reduce((a, s) => a + s.n, 0), queue = S.reduce((a, s) => a + s.queue, 0), vs = S.filter(s => s.meanV !== null);
         const kmh = vs.length ? r1((vs.reduce((a, s) => a + s.meanV * s.n, 0) / Math.max(1, vs.reduce((a, s) => a + s.n, 0))) * 3.6) : null;
@@ -39,9 +40,14 @@ export function makeTools(ctx) {
       description: 'Find the worst queue now and test fixes for it in What-If rollouts; returns measured delay changes.',
       params: { seconds: 'number (default 150)' },
       run: ({ seconds = 150 } = {}) => {
-        const d = diagnose({ buildWorld: ctx.buildWorld, stats: ctx.getStats(), seed: ctx.seed, vehicles: ctx.vehicles, seconds });
+        const st = ctx.getState && ctx.getState();   // the live city: rollouts start from the street as it is now
+        if (ctx.getState && !st) return { value: { hotspot: null, note: 'no live state yet' }, provenance: PV.SIM, source: 'What-If rollouts' };
+        const d = st ? diagnose({ world: ctx.world, router: ctx.router, demand: ctx.demand, state: st, capacity: ctx.capacity, stats: ctx.getStats(), seconds })
+          : diagnose({ buildWorld: ctx.buildWorld, stats: ctx.getStats(), seed: ctx.seed, vehicles: ctx.vehicles, seconds });
         if (!d.hot) return { value: { hotspot: null }, provenance: PV.SIM, source: 'What-If rollouts' };
-        return { value: { hotspot: d.hot.name || 'link ' + d.hot.idx, hotspotIdx: d.hot.idx, standing: d.hot.queue, tested: d.tested.map(t => ({ id: t.id, label: t.label, delayChangePct: Math.round(t.delayChange * 100) })), recommended: d.recommended.map(t => t.id) }, provenance: PV.SIM, source: `What-If rollouts, seed ${ctx.seed}, ${seconds} s each` };
+        return { value: { hotspot: d.hot.name || 'link ' + d.hot.idx, hotspotIdx: d.hot.idx, standing: d.hot.queue, seconds,
+          tested: d.tested.map(t => ({ id: t.id, label: t.label, delayChangePct: Math.round(t.delayChange * 100), cityChangePct: Math.round((t.cityChange || 0) * 100) })), recommended: d.recommended.map(t => t.id) },
+          provenance: PV.SIM, source: st ? `What-If rollouts from the live state, ${seconds} s each` : `What-If rollouts, seed ${ctx.seed}, ${seconds} s each` };
       } },
     computeEvacBottlenecks: {
       description: 'Where evacuees are slowest: flow-field cells with the most walkers per square metre.',

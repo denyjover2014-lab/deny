@@ -6,6 +6,8 @@
 // Briefings carry the provenance of every line: Live, Historical, Estimated, Illustrative or Simulation.
 
 const NUM = /-?\d+(?:\.\d+)?/g;
+const ROMAN = ['0', 'I', 'II', 'III', 'IV', 'V', 'VI', 'VII', 'VIII', 'IX', 'X'];
+const peisRoman = I => ROMAN[Math.max(0, Math.min(10, Math.round(I)))];
 
 export function groundedNumbers(text, toolResults) {
   const allowed = new Set(); const walk = v => { if (v === null || v === undefined) return; if (typeof v === 'number') { allowed.add(String(v)); allowed.add(String(Math.round(v))); allowed.add(v.toFixed(1)); } else if (typeof v === 'string') (v.match(NUM) || []).forEach(n => allowed.add(n)); else if (typeof v === 'object') Object.values(v).forEach(walk); };
@@ -19,9 +21,13 @@ export function parseIntent(text) {
   const t = String(text || '').trim(), s = t.toLowerCase();
   let m;
   if ((m = s.match(/^(?:why|explain)\s+(.+)$/))) return { kind: 'why', what: m[1] };
+  const preset = /\b1948\b|lady caycay/.test(s) ? '1948' : /west panay|\bfault\b/.test(s) ? 'wpf' : /\bthrust\b/.test(s) ? 'thrust' : undefined;
   if ((m = s.match(/\b(?:m|mag(?:nitude)?\s*)(\d(?:\.\d)?)\b.*\b(?:quake|earthquake|lindol)\b|\b(?:quake|earthquake|lindol)\b.*\b(?:m|mag(?:nitude)?\s*)(\d(?:\.\d)?)\b/)))
-    return { kind: 'quake', mag: +(m[1] || m[2]), highTide: /high tide|taob/.test(s) };
-  if ((m = s.match(/\brain\b\D*(\d+(?:\.\d+)?)\s*(?:mm)?/))) return { kind: 'rain', mmph: +m[1], highTide: /high tide|taob/.test(s) };
+    return { kind: 'quake', mag: +(m[1] || m[2]), preset, highTide: /high tide|taob/.test(s) };
+  if (/\b(quake|earthquake|lindol)\b/.test(s) && !/^(?:why|explain)/.test(s)) return { kind: 'quake', mag: undefined, preset: preset || 'thrust', highTide: /high tide|taob/.test(s) };
+  if ((m = s.match(/\brain\b\D*(\d+(?:\.\d+)?)\s*(?:mm)?/))) { const h = s.match(/(?:for\s*)?(\d+(?:\.\d+)?)\s*(?:h|hr|hrs|hours?)\b/); return { kind: 'rain', mmph: +m[1], hours: h ? +h[1] : undefined, highTide: /high tide|taob/.test(s) }; }
+  if (/\b(grid|power|brownout|blackout|kuryente)\b/.test(s)) return { kind: 'power', on: !/\b(down|out|off|fail\w*|cut|brownout|blackout|wala)\b/.test(s) };
+  if (/\b(ev|evs|charg\w*|electric vehicles?)\b/.test(s)) return { kind: 'ev' };
   if ((m = s.match(/\btide\b\D*(\d+(?:\.\d+)?)/))) return { kind: 'tide', m: +m[1] };
   if (/\b(fix|bottleneck|unjam|decongest|traffic doctor)\b/.test(s)) return { kind: 'fix', street: (s.match(/\bon (.+)$/) || [])[1] || '' };
   if (/\b(relief|supplies|airlift|sealift|paf|navy|pn)\b/.test(s)) return { kind: 'relief' };
@@ -34,24 +40,28 @@ export function parseIntent(text) {
 
 export class Commander {
   // tools: from makeTools; mesh: CausalMesh; actions: { setInputs(obj), goto(place), applyIntervention(id), startEvac() }; llm: optional async ({messages, tools}) => {tool_calls?, content?}
-  constructor({ tools, mesh, actions = {}, llm = null }) { this.tools = tools; this.mesh = mesh; this.actions = actions; this.llm = llm; this.history = []; }
+  // world: optional; with a prepared city (world.floodFx) the briefings use the whole-city models
+  constructor({ tools, mesh, actions = {}, llm = null, world = null }) { this.tools = tools; this.mesh = mesh; this.actions = actions; this.llm = llm; this.world = world; this.history = []; }
 
   call(name, args) { const t = this.tools[name]; if (!t) return { value: null, note: `no tool ${name}` }; const r = t.run(args || {}); this.history.push({ tool: name, args, result: r }); return r; }
 
-  async ask(text) {
-    const intent = parseIntent(text), b = this.brief(intent);
+  async ask(text, opts = {}) {   // opts.at: [x, z] the place the person is looking at (for "evacuate")
+    const intent = parseIntent(text), b = this.brief(intent, opts);
     if (!this.llm) return b;
     try { // the LLM may rephrase the briefing from the SAME tool results, nothing more
-      const ans = await this.llm({ messages: [{ role: 'system', content: 'Summarise the tool results for a city operations briefing. Use only numbers present in the tool results.' }, { role: 'user', content: text }, { role: 'tool', content: JSON.stringify(b.toolResults) }] });
-      const content = ans && ans.content ? String(ans.content) : '';
-      const g = groundedNumbers(content, b.toolResults);
+      // the model sees the tool results and the deterministic briefing built from them; every number it writes must come from those
+      const facts = { ...b.toolResults, briefing: b.lines.map(l => l.text) };
+      const ans = await this.llm({ messages: [{ role: 'system', content: 'You brief Iloilo City operations staff. Summarise the facts below in two or three plain sentences. Use only numbers that appear in the facts; do not invent, round differently or convert any number.' }, { role: 'user', content: text }, { role: 'tool', content: JSON.stringify(facts) }] });
+      const content = ans && ans.content ? String(ans.content).trim() : '';
+      const g = groundedNumbers(content, facts);
       if (content && g.ok) return { ...b, summary: content, by: 'LLM (grounded)' };
       return { ...b, by: 'rules (LLM answer rejected: numbers not from any tool: ' + g.ungrounded.slice(0, 5).join(', ') + ')' };
-    } catch (e) { return { ...b, by: 'rules (LLM unavailable)' }; }
+    } catch (e) { return { ...b, by: 'rules (LLM unavailable: ' + String(e.message || e).slice(0, 80) + ')' }; }
   }
 
   // Deterministic briefing for an intent: tool calls, scenario changes and the lines to show.
-  brief(intent) {
+  brief(intent, opts = {}) {
+    if (this.world && this.world.floodFx) return this.cityBrief(intent, opts);
     const lines = [], res = {}, act = this.actions, M = this.mesh; let title = '', arcs = [];
     const L = (text, provenance) => lines.push({ text, provenance });
     switch (intent.kind) {
@@ -109,12 +119,101 @@ export class Commander {
     const toolResults = Object.fromEntries(Object.entries(res).map(([k, v]) => [k, v && v.value]));
     return { intent, title, lines, toolResults, arcs, by: 'rules' };
   }
+
+  // The whole city: the same intents, answered with the app-calibrated models and the live city simulation.
+  cityBrief(intent, opts) {
+    const lines = [], res = {}, act = this.actions, M = this.mesh, W = this.world; let title = '', arcs = [];
+    const L = (text, provenance) => lines.push({ text, provenance }), pv = id => M.nodes.get(id).provenance;
+    const r1 = v => Math.round(v * 10) / 10, HALL = [150, 280], ACROSS = [-3900, -1700];   // City Hall; Mandurriao, across the Iloilo River
+    const floodLines = () => {
+      const F = M.get('flood_level'), fr = M.get('flood_roads');
+      L(`Flood level ${F} (1.0 = the 26 September 2025 flood), from the app's water model.`, pv('flood_level'));
+      if (F > 0) {
+        L(`Roads by the MMDA gauge: ${fr.km_closed} km impassable to all vehicles, ${fr.km_no_light} km closed to light vehicles, ${fr.km_slow} km slower.`, pv('flood_roads'));
+        if (fr.deepest) L(`Deepest street: ${fr.deepest}, about ${fr.deepest_in} inches.`, pv('flood_roads'));
+      }
+      L(`Drains take ${M.get('drain_mmph')} mm/h; ${r1(M.get('runoff_mmph'))} mm/h stands in the streets. Pumping stations running: ${M.get('pumps_online')} of ${W.pumps.length}.`, pv('pumps_online'));
+    };
+    const relief = () => {
+      res.plan = this.call('planRelief', { from: { x: HALL[0], z: HALL[1] }, to: { x: ACROSS[0], z: ACROSS[1] }, crossesRiver: true });
+      const w = res.plan.value.winner;
+      L(w ? `Relief from City Hall to Mandurriao: ${w.label}, ${w.why}.` : 'No relief asset can make the crossing now; wait for conditions.', 'Simulation');
+      for (const bd of res.plan.value.bids) if (bd.decline) L(`${bd.agent}: not possible: ${bd.decline}.`, 'Simulation');
+      arcs.push({ from: HALL, to: ACROSS, color: w && /PAF/.test(w.label) ? 0xffb020 : w && /PN/.test(w.label) ? 0x2a8fd6 : 0x2bd67b });
+    };
+    switch (intent.kind) {
+      case 'quake': {
+        const q = W.quakes[intent.preset || 'thrust'], mag = intent.mag || q.M;
+        act.setInputs && act.setInputs({ quake_mag: mag, quake_depth: q.depth, quake_x: q.x, quake_z: q.z, ...(intent.highTide ? { tide_m: 1.9 } : {}) });
+        title = `Earthquake M${mag}${intent.highTide ? ' + high tide' : ''}`;
+        res.mmi = this.call('getCausalChain', { node: 'mmi' }); res.damage = this.call('getCausalChain', { node: 'damage' }); res.bridge = this.call('getCausalChain', { node: 'bridge_cap' });
+        L(`${q.name}${intent.mag && intent.mag !== q.M ? ` (at M${mag})` : ''}, ${q.depth} km deep.`, intent.preset === '1948' ? 'Historical' : 'Simulation');
+        const I = M.get('mmi'), d = M.get('damage');
+        L(`Shaking at City Hall: intensity ${peisRoman(I)} (${I}) on the PHIVOLCS scale; up to ${peisRoman(d.maxI)} on the softest ground.`, pv('mmi'));
+        L(`Buildings: about ${d.complete} collapsed, ${d.extensive} heavily damaged, ${d.moderate} moderately damaged.`, pv('damage'));
+        const bn = b => (W.bridges.filter(o => o.n === b.n).length > 1 ? `${b.n} (${b.river})` : b.n), groups = { 'Closed for inspection': [], 'One lane each way pending inspection': [], 'Open but slower': [] };
+        for (const [k, b] of W.bridges.entries()) { const c = M.get('bridge_' + k); if (c < 1) groups[c === 0 ? 'Closed for inspection' : c <= 0.5 ? 'One lane each way pending inspection' : 'Open but slower'].push(bn(b)); }
+        for (const [g, list] of Object.entries(groups)) if (list.length) L(`${g}: ${list.join(', ')}.`, pv('bridge_cap'));
+        L(`EMS calls expected: ${M.get('ems_calls_ph')} per hour.`, pv('ems_calls_ph'));
+        relief();
+        break; }
+      case 'rain': case 'tide': {
+        act.setInputs && act.setInputs(intent.kind === 'rain' ? { rain_mmph: intent.mmph, rain_hours: intent.hours || 2, ...(intent.highTide ? { tide_m: 1.9 } : {}) } : { tide_m: intent.m });
+        title = intent.kind === 'rain' ? `Rain ${intent.mmph} mm/h for ${intent.hours || 2} h${intent.highTide ? ' at high tide' : ''}` : `Tide ${intent.m} m`;
+        res.flood = this.call('getCausalChain', { node: 'flood_roads' });
+        floodLines();
+        if (M.get('tide_m') >= 1.4) L(`Tide ${M.get('tide_m')} m: most gravity outfalls are shut (taob); share still open ${Math.round(M.get('outfalls_open') * 100)}%.`, pv('outfalls_open'));
+        break; }
+      case 'power': {
+        act.setInputs && act.setInputs({ grid_ok: intent.on }); title = intent.on ? 'Power back' : 'Grid down';
+        res.power = this.call('getCausalChain', { node: 'shelter_power' }); res.ev = this.call('getCausalChain', { node: 'ev_online' });
+        L(`Pumping stations running: ${M.get('pumps_online')} of ${W.pumps.length}${intent.on ? '' : ' (none has a generator in the data)'}.`, pv('pumps_online'));
+        L(`EV charging points working: ${M.get('ev_online')}; charging load ${M.get('ev_load_kw')} kW.`, pv('ev_online'));
+        L(`Shelters run on: ${M.get('shelter_power')}.`, pv('shelter_power'));
+        if (M.get('flood_level') > 0) floodLines();
+        break; }
+      case 'ev': {
+        title = 'EV charging'; res.ev = this.call('getCausalChain', { node: 'ev_load_kw' });
+        L(`${W.ev.length} public charging sites; ${M.get('ev_online')} points working; load about ${M.get('ev_load_kw')} kW.`, pv('ev_load_kw'));
+        for (const e of W.ev.filter(e => e.dc > 0).slice(0, 4)) L(`${e.name}: ${e.dc} DC fast, ${e.ac} AC (${e.price}).`, 'Estimated');
+        break; }
+      case 'fix': {
+        title = 'Traffic Doctor';
+        res.fix = this.call('simulateIntervention', { seconds: 60 }); const v = res.fix.value;
+        if (!v.hotspot) { L('No queue worth fixing right now.', 'Simulation'); break; }
+        L(`Worst queue: ${v.hotspot} (${v.standing} vehicles standing).`, 'Simulation');
+        for (const t of v.tested) L(`${t.label}: delay nearby ${t.delayChangePct > 0 ? '+' : ''}${t.delayChangePct}%, citywide ${t.cityChangePct > 0 ? '+' : ''}${t.cityChangePct}% in a ${v.seconds} s rollout from the live street${v.recommended.includes(t.id) ? ' (recommended)' : ''}.`, 'Simulation');
+        if (v.recommended.length && act.applyIntervention) { act.applyIntervention(v.recommended[0]); L('Applied the best tested fix to the live city; "undo" reverses it.', 'Simulation'); }
+        else L('None of the tested fixes cut delay by a tenth; nothing applied.', 'Simulation');
+        break; }
+      case 'relief': { title = 'Relief across the river'; relief(); break; }
+      case 'evac': {
+        const at = opts.at || HALL; title = 'Evacuation';
+        const near = W.shelters.map(s => ({ s, d: Math.hypot(s[0] - at[0], s[1] - at[1]) })).sort((a, b) => a.d - b.d).slice(0, 3);
+        act.startEvac && act.startEvac(at);
+        res.b = this.call('computeEvacBottlenecks');
+        L(near.length ? `Walkers leave the streets around the view for the nearest open spaces (from OSM, not the city's official list): ${near.map(n => `${n.s[2].replace(/ \(.*/, '')} ${Math.round(n.d)} m away`).join(', ')}.` : 'No open space near here.', 'Estimated');
+        L('They walk a 5 m flow field that goes around buildings and water.', 'Simulation');
+        for (const c of (res.b.value || []).slice(0, 3)) L(`Crowding at ${c.x}, ${c.z}: ${c.n} people in 10 m.`, 'Simulation');
+        break; }
+      case 'status': {
+        res.s = this.call('queryCorridorState', { name: intent.street || 'Diversion' }); const v = res.s.value; title = 'Street status';
+        L(v ? `${v.street}: ${v.vehicles} vehicles, ${v.standing} standing, ${v.meanKmh ?? '–'} km/h average.` : res.s.note, 'Simulation');
+        break; }
+      case 'reset': { act.setInputs && act.setInputs({ quake_mag: 0, rain_mmph: 0, rain_hours: 2, tide_m: 0.77, wind_kt: 8, grid_ok: true }); title = 'Back to normal'; L('All scenario inputs reset.', 'Simulation'); break; }
+      case 'why': case 'goto': return Commander.prototype.brief.call({ ...this, world: null, call: this.call.bind(this) }, intent, opts);
+      default: title = 'Not understood'; L('Try: "1948 earthquake", "M6.5 quake", "rain 50 mm for 3 h", "grid down", "EV status", "fix bottleneck", "relief", "evacuate", "status Diversion", "why flood level".', 'Simulation');
+    }
+    const toolResults = Object.fromEntries(Object.entries(res).map(([k, v]) => [k, v && v.value]));
+    return { intent, title, lines, toolResults, arcs, by: 'rules' };
+  }
 }
 
 // Optional local LLM over Ollama's HTTP API (http://localhost:11434). Used only if the person turns it on.
 export function ollamaLLM({ url = 'http://localhost:11434/api/chat', model = 'qwen2.5:3b' } = {}) {
   return async ({ messages }) => {
     const r = await fetch(url, { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ model, messages: messages.map(m => ({ role: m.role === 'tool' ? 'user' : m.role, content: m.content })), stream: false }) });
-    const j = await r.json(); return { content: j.message && j.message.content };
+    if (!r.ok) throw new Error(`LLM server answered ${r.status}`);
+    const j = await r.json(); return { content: j.message && j.message.content, model: j.model };
   };
 }

@@ -4,19 +4,23 @@ import { esc } from './commandBar.js';
 
 export const MODES = {
   mobility: { label: 'Mobility', cmds: [
-    { cmd: 'fix bottleneck', hint: 'Traffic Doctor: test fixes in What-If rollouts, apply the best' },
-    { cmd: 'status Aquino', hint: 'Corridor state on Aquino Ave / Diversion Road' },
-    { cmd: 'go to bridge', hint: 'Fly the camera to Diversion Bridge' },
+    { cmd: 'fix bottleneck', hint: 'Traffic Doctor: test fixes from the live street in What-If rollouts, apply the best' },
+    { cmd: 'status Diversion', hint: 'Vehicles, queue and speed on Diversion Road (Benigno S. Aquino Jr. Ave)' },
+    { cmd: 'go to Iloilo Bridge', hint: 'Fly the camera to a place, bridge, street or district' },
+    { cmd: 'undo', hint: 'Reverse the fixes applied to the live city' },
     { cmd: 'speed 4', hint: 'Run the simulation 4× real time' }] },
   environment: { label: 'Environment & Energy', cmds: [
-    { cmd: 'rain 40 mm high tide', hint: 'Rain at high tide: drains, flood depth, road capacity' },
-    { cmd: 'tide 1.9', hint: 'Set the tide (m)' },
-    { cmd: 'why flood', hint: 'Causal chain behind the flood depth' },
+    { cmd: 'rain 40 mm for 2 h', hint: 'The app water model: flood level, streets closed by the MMDA gauge, pumps' },
+    { cmd: 'rain 60 mm high tide', hint: 'Heavy rain while the tide shuts the outfalls' },
+    { cmd: 'grid down', hint: 'Power cut: pumping stations and EV chargers stop' },
+    { cmd: 'EV status', hint: 'Public charging sites, points working and load' },
+    { cmd: 'why flood level', hint: 'Causal chain behind the flood level' },
     { cmd: 'mesh', hint: 'Show the Causal Mesh' }] },
   crisis: { label: 'Crisis & Relief', cmds: [
-    { cmd: 'M7.2 earthquake + high tide', hint: 'Quake: bridge capacity, EMS load, relief mode' },
-    { cmd: 'relief', hint: 'Contract-Net auction: convoy, PAF helicopter or PN boat' },
-    { cmd: 'evacuate', hint: 'Walkers follow the flow field to shelters' },
+    { cmd: '1948 earthquake', hint: 'Repeat of the 1948 Lady Caycay quake: intensity, damage, bridges, EMS, relief' },
+    { cmd: 'M6.3 thrust earthquake', hint: 'PHIVOLCS scenario: blind thrust 15 km south-west of the city' },
+    { cmd: 'relief', hint: 'Contract-Net auction: convoy, PAF helicopter or PN boat, City Hall to Mandurriao' },
+    { cmd: 'evacuate', hint: 'Walkers around the view go to the nearest open spaces, around buildings' },
     { cmd: 'why relief mode', hint: 'Why relief goes by air, sea or road' }] },
   studio: { label: 'Studio & Ops', cmds: [
     { cmd: 'reset', hint: 'Scenario back to normal' },
@@ -24,6 +28,9 @@ export const MODES = {
     { cmd: 'llm off', hint: 'Rules-only Commander' },
     { cmd: 'pause', hint: 'Pause the simulation' }, { cmd: 'speed 1', hint: 'Real time' }] },
 };
+
+const fmt = v => (typeof v === 'number' ? String(Math.round(v * 10) / 10) : v && typeof v === 'object' ? esc(Object.entries(v).filter(([, x]) => x !== null).map(([k, x]) => `${k.replace(/_/g, ' ')} ${typeof x === 'number' ? Math.round(x * 10) / 10 : x}`).join(', ')) : esc(v));
+const LEGEND = `<p class="hint legend"><b style="color:#e03131">■</b> closed <b style="color:#1c7ed6">■</b> closed to light vehicles (flood) <b style="color:#f08c00">■</b> one lane each way <b style="color:#74c0fc">■</b> slower · red vehicles are standing</p>`;
 
 export class PanelManager {
   constructor({ app, dock, modes, ribbon, onMode }) {
@@ -39,7 +46,7 @@ export class PanelManager {
   show(title, html, by = '') { this.dock.innerHTML = `<h2>${esc(title)}</h2>${by ? `<div class="by">${esc(by)}</div>` : ''}${html}`; this.open(); }
   home() {
     const m = MODES[this.mode];
-    this.show(m.label, `<p class="hint">Press <kbd>/</kbd> or <kbd>Ctrl</kbd>+<kbd>K</kbd> to ask or command.</p><div class="quick">${m.cmds.map(c => `<button data-run="${esc(c.cmd)}" title="${esc(c.hint)}">${esc(c.cmd)}</button>`).join('')}</div>`);
+    this.show(m.label, `<p class="hint">Press <kbd>/</kbd> or <kbd>Ctrl</kbd>+<kbd>K</kbd> to ask or command.</p><div class="quick">${m.cmds.map(c => `<button data-run="${esc(c.cmd)}" title="${esc(c.hint)}">${esc(c.cmd)}</button>`).join('')}</div>${LEGEND}`);
   }
   briefing(b, ms) {
     const lines = b.lines.map(l => `<div class="line"><span class="prov ${esc(l.provenance)}">${esc(l.provenance)}</span><span>${esc(l.text)}</span></div>`).join('');
@@ -49,7 +56,7 @@ export class PanelManager {
   }
   meshView(nodes) {
     this.mesh = nodes;
-    const row = n => `<div class="row"><span><span class="prov ${esc(n.provenance)}">${esc(n.provenance[0])}</span> ${esc(n.label)}</span><span class="v">${typeof n.value === 'number' ? Math.round(n.value * 10) / 10 : esc(n.value)} ${esc(n.unit || '')}</span></div>`;
+    const row = n => `<div class="row"><span><span class="prov ${esc(n.provenance)}">${esc(n.provenance[0])}</span> ${esc(n.label)}</span><span class="v">${fmt(n.value)} ${esc(n.unit || '')}</span></div>`;
     this.show('Causal Mesh', `<p class="hint">Inputs</p>${nodes.filter(n => n.kind === 'input').map(row).join('')}<p class="hint">Derived (recomputed in topological order when an input changes)</p>${nodes.filter(n => n.kind !== 'input').map(row).join('')}`);
   }
   setRibbon(text) { this.ribbon.querySelector('.sp').textContent = text; }

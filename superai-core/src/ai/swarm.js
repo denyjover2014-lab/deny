@@ -30,7 +30,7 @@ const dist = (a, b) => Math.hypot(a.x - b.x, a.z - b.z);
 export function reliefAgents(world) {
   return [
     { id: 'convoy', label: 'CDRRMO road convoy', bid(task, ctx) {
-      const bridge = ctx.mesh.get('bridge_cap'); if (task.crossesRiver && bridge <= 0) return { decline: 'the Diversion Bridge is closed (capacity 0)' };
+      const bridge = ctx.mesh.get('bridge_cap'); if (task.crossesRiver && bridge <= 0) return { decline: 'every river bridge is closed (best capacity 0)' };
       const speed = 8 * Math.max(0.2, task.crossesRiver ? bridge : 1);   // m/s
       return { cost: dist(task.from, task.to) * 1.4 / speed / 60, why: `by road at about ${Math.round(speed * 3.6)} km/h` }; } },
     { id: 'paf', label: 'PAF helicopter', bid(task, ctx) {

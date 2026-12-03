@@ -18,6 +18,16 @@ export class FlowField {
   }
   centre(i) { return [this.minX + ((i % this.cols) + 0.5) * this.cell, this.minZ + (Math.floor(i / this.cols) + 0.5) * this.cell]; }
   block(x, z, r) { this._paint(x, z, r, Infinity); }
+  // block every cell whose centre lies inside a polygon (flat [x, z, ...]): a building footprint, a pond
+  blockPoly(f) {
+    let x0 = Infinity, z0 = Infinity, x1 = -Infinity, z1 = -Infinity; for (let i = 0; i < f.length; i += 2) { x0 = Math.min(x0, f[i]); x1 = Math.max(x1, f[i]); z0 = Math.min(z0, f[i + 1]); z1 = Math.max(z1, f[i + 1]); }
+    const c = this.cell, c0 = Math.max(0, Math.floor((x0 - this.minX) / c)), c1 = Math.min(this.cols - 1, Math.floor((x1 - this.minX) / c)), r0 = Math.max(0, Math.floor((z0 - this.minZ) / c)), r1 = Math.min(this.rows - 1, Math.floor((z1 - this.minZ) / c));
+    for (let row = r0; row <= r1; row++) for (let col = c0; col <= c1; col++) {
+      const x = this.minX + (col + 0.5) * c, z = this.minZ + (row + 0.5) * c; let inside = false;
+      for (let i = 0, j = f.length - 2; i < f.length; j = i, i += 2) if ((f[i + 1] > z) !== (f[j + 1] > z) && x < (f[j] - f[i]) * (z - f[i + 1]) / (f[j + 1] - f[i + 1]) + f[i]) inside = !inside;
+      if (inside) this.cost[row * this.cols + col] = Infinity;
+    }
+  }
   slow(x, z, r, k) { this._paint(x, z, r, k); }
   _paint(x, z, r, v) { // every cell the circle overlaps (thin walls and narrow flooded strips included)
     const c = this.cell, c0 = Math.floor((x - r - this.minX) / c), c1 = Math.floor((x + r - this.minX) / c), r0 = Math.floor((z - r - this.minZ) / c), r1 = Math.floor((z + r - this.minZ) / c);
