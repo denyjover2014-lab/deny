@@ -27243,28 +27243,96 @@ function drSites() { // the four indoor drills
   for (const [kind, label, p, name] of L) { const b = drSiteBuilding(p[0], p[1], kind === 'mall' ? 260 : 160), cx = b ? b.x : p[0], cz = b ? b.z : p[1]; if (b && b.st >= 2) b.st = 1;
     const W = Math.min(b ? b.w - 3 : 14, kind === 'mall' ? 22 : 16), D = Math.min(b ? b.d - 3 : 10, 11), g = new T.Group(); g.position.set(cx, 0, cz); DR.g.add(g);
     const box = (m, sx, sy, sz, x, y, z) => { const o = new T.Mesh(DR.box, m); o.scale.set(sx, sy, sz); o.position.set(x, y, z); o.castShadow = o.receiveShadow = true; g.add(o); return o; };
-    box(DR.M.floor, W, 0.08, D, 0, 0.05, 0); const S = { kind, label, name, b, g, x: cx, z: cz, W, D, people: [], asm: drAssembly(b, cx, cz) };
+    box(DR.M.floor, W, 0.08, D, 0, 0.05, 0); const S = { kind, label, name, b, g, x: cx, z: cz, W, D, people: [], obst: [], asm: drAssembly(b, cx, cz) };
     const add = (x, z, o) => { const w = drPerson(cx + x, cz + z, Object.assign({ role: 'drill', site: S }, o)); S.people.push(w); return w; };
-    if (kind === 'school' || kind === 'bpo' || kind === 'gov') { const sx = kind === 'school' ? 1.7 : 2.3, sz = kind === 'school' ? 1.6 : 2.0, nx = Math.max(2, Math.floor((W - 1) / sx)), nz = Math.max(2, Math.floor((D - 2) / sz)), dw = kind === 'school' ? 0.95 : 1.4, dd = kind === 'school' ? 0.5 : 0.7, hue = Math.random();
-      for (let i = 0; i < nx; i++) for (let j = 0; j < nz; j++) { if ((kind === 'school' ? 15 : 11) <= S.people.length) break; const x = -W / 2 + sx * (i + 0.5) + 0.2, z = -D / 2 + 1.6 + sz * (j + 0.5);
+    const inRoom = (x, z, w, d) => Math.abs(x) + w / 2 <= W / 2 - 0.3 && Math.abs(z) + d / 2 <= D / 2 - 0.3;   // furniture only where it fits inside the walls
+    const lead = [-W / 2 + 0.9, -D / 2 + 0.8];
+    if (kind === 'school' || kind === 'bpo' || kind === 'gov') { const sx = kind === 'school' ? 1.7 : 2.3, sz = kind === 'school' ? 1.6 : 2.0, nx = Math.max(1, Math.floor((W - 1) / sx)), nz = Math.max(1, Math.floor((D - 2) / sz)), dw = kind === 'school' ? 0.95 : 1.4, dd = kind === 'school' ? 0.5 : 0.7, hue = Math.random();
+      const counter = kind === 'gov' ? [0, D / 2 - 0.5, Math.min(6, W * 0.6), 0.6] : null; if (counter) S.obst.push(counter);
+      for (let j = 0; j < nz; j++) for (let i = 0; i < nx; i++) { if ((kind === 'school' ? 15 : 11) <= S.people.length) break; const x = -W / 2 + sx * (i + 0.5) + 0.2, z = -D / 2 + 1.6 + sz * (j + 0.5);
+        if (!inRoom(x, z, dw, dd + 0.4)) continue; if (counter && Math.abs(z - counter[1]) < counter[3] / 2 + dd / 2 + 0.9 && Math.abs(x - counter[0]) < counter[2] / 2 + dw / 2) continue;   // keep the row clear of the counter
         box(DR.M.desk, dw, 0.05, dd, x, 0.74, z); for (const a of [-1, 1]) for (const c of [-1, 1]) box(DR.M.leg, 0.04, 0.72, 0.04, x + a * (dw / 2 - 0.05), 0.37, z + c * (dd / 2 - 0.05));
         if (kind !== 'school') box(DR.M.mon, 0.55, 0.36, 0.05, x, 0.98, z - dd / 2 + 0.12);
-        const w = add(x, z + 0.18, kind === 'school' ? { adult: false, sc: { kind: 's', hue } } : { adult: kind === 'gov', sc: { kind: kind === 'bpo' ? 'u' : 'a', hue: Math.random() } }); w.hx = 0; w.hz = -1; }
-      add(-W / 2 + 0.9, -D / 2 + 0.8, { adult: true, lead: true }); if (kind === 'gov') box(DR.M.counter, Math.min(6, W * 0.6), 1.0, 0.6, 0, 0.5, D / 2 - 0.5); }
-    else { for (let i = -1; i <= 1; i++) { box(DR.M.shelf, 3.2, 1.6, 0.8, i * 5.5, 0.8, -1.5); box(DR.M.goods, 3.0, 0.35, 0.82, i * 5.5, 1.1, -1.5); box(DR.M.shelf, 3.2, 1.6, 0.8, i * 5.5, 0.8, 2.2); }
-      for (let k = 0; k < 11; k++) add(-W / 2 + 1.5 + Math.random() * (W - 3), (Math.random() < 0.5 ? 0.35 : -3.2 + Math.random()), { adult: Math.random() < 0.8, sc: { kind: 'u', hue: Math.random() } }); add(W / 2 - 1.2, D / 2 - 1, { adult: true, lead: true }); }
+        const desk = [x, z, dw, dd]; S.obst.push(desk);
+        const w = add(x, z + 0.18, kind === 'school' ? { adult: false, sc: { kind: 's', hue } } : { adult: kind === 'gov', sc: { kind: kind === 'bpo' ? 'u' : 'a', hue: Math.random() } }); w.hx = 0; w.hz = -1; w.desk = desk; }
+      add(lead[0], lead[1], { adult: true, lead: true }); if (counter) box(DR.M.counter, counter[2], 1.0, counter[3], counter[0], 0.5, counter[1]); }
+    else { const cols = Math.max(1, Math.min(3, Math.floor((W - 1.5) / 5.5))), k = Math.min(1, D / 11), rows = [-1.5 * k, 2.2 * k];
+      for (let i = 0; i < cols; i++) { const x = (i - (cols - 1) / 2) * 5.5; for (const z of rows) { if (!inRoom(x, z, 3.2, 0.8)) continue; box(DR.M.shelf, 3.2, 1.6, 0.8, x, 0.8, z); S.obst.push([x, z, 3.2, 0.8]); } box(DR.M.goods, 3.0, 0.35, 0.82, x, 1.1, rows[0]); }
+      // shoppers on free spots in the aisles: inside the walls, clear of the shelves, at least 0.9 m apart
+      const free = []; for (let x = -W / 2 + 0.8; x <= W / 2 - 0.8; x += 0.9) for (let z = -D / 2 + 0.8; z <= D / 2 - 0.8; z += 0.9) if (!S.obst.some(o => Math.abs(x - o[0]) < o[2] / 2 + 0.5 && Math.abs(z - o[1]) < o[3] / 2 + 0.5) && Math.hypot(x - (W / 2 - 1.2), z - (D / 2 - 1)) > 1.2) free.push([x, z]);
+      for (let n = free.length - 1; n > 0; n--) { const m = Math.floor(Math.random() * (n + 1)); [free[n], free[m]] = [free[m], free[n]]; }
+      const used = []; for (const q of free) { if (used.length >= 11) break; if (used.some(u => Math.hypot(u[0] - q[0], u[1] - q[1]) < 0.9)) continue; used.push(q); add(q[0], q[1], { adult: Math.random() < 0.8, sc: { kind: 'u', hue: Math.random() } }); }
+      add(W / 2 - 1.2, D / 2 - 1, { adult: true, lead: true }); }
     // the marshal at the evacuation area, with a green flag
     const m = drPerson(S.asm[0], S.asm[1], { adult: true, role: 'marshal', site: S }); drFace(m, cx, cz); const fp = new T.Group(); fp.position.set(S.asm[0] + 0.5, 0, S.asm[1]); const pole = new T.Mesh(new T.CylinderGeometry(0.025, 0.025, 2.4, 8), DR.M.leg); pole.position.y = 1.2; fp.add(pole); const fl = new T.Mesh(new T.PlaneGeometry(0.75, 0.5), DR.M.flag); fl.position.set(0.39, 2.15, 0); fp.add(fl); DR.g.add(fp); S.flag = fl;
-    S.people.forEach((w, i) => { w.qi = i; w.door = drDoor(S); }); DR.sites.push(S); }
+    drRoomPlan(S); DR.sites.push(S); }
 }
+/* v19.78 · the indoor drills keep everyone apart. Furniture fits the room and people start on free spots. When the shaking
+   stops they stand up into the nearest aisle and follow a 0.25 m walking grid around desks and shelves to the door, leaving
+   in order (nearest the door first). They give way to whoever is ahead of them, never come within 0.5 m of anyone, go out
+   through the building's own wall and stand in their own place at the assembly area, in rows facing the marshal. */
+function drRoomPlan(S) {
+  const c = 0.25, nx = Math.max(2, Math.ceil(S.W / c)), nz = Math.max(2, Math.ceil(S.D / c)), N = nx * nz, blk = new Uint8Array(N), R = 0.42;
+  const cx = i => -S.W / 2 + (i + 0.5) * c, cz = j => -S.D / 2 + (j + 0.5) * c;
+  for (let j = 0; j < nz; j++) for (let i = 0; i < nx; i++) { const x = cx(i), z = cz(j); if (Math.abs(x) > S.W / 2 - 0.3 || Math.abs(z) > S.D / 2 - 0.3) { blk[j * nx + i] = 1; continue; }
+    for (const o of S.obst) if (Math.abs(x - o[0]) < o[2] / 2 + R && Math.abs(z - o[1]) < o[3] / 2 + R) { blk[j * nx + i] = 1; break; } }
+  const cell = (x, z) => { const i = Math.floor((x + S.W / 2) / c), j = Math.floor((z + S.D / 2) / c); return i < 0 || j < 0 || i >= nx || j >= nz ? -1 : j * nx + i; };
+  const nearFree = (x, z) => { let best = -1, bd = 1e9; for (let k = 0; k < N; k++) { if (blk[k]) continue; const d = Math.hypot(cx(k % nx) - x, cz(Math.floor(k / nx)) - z); if (d < bd) { bd = d; best = k; } } return best; };
+  // the door: where the wall faces the assembly area, and the gap in the building's own wall beyond it
+  const dx = S.asm[0] - S.x, dz = S.asm[1] - S.z, kx = Math.abs(dx) / (S.W / 2), kz = Math.abs(dz) / (S.D / 2), k = 1 / Math.max(kx, kz, 0.01);
+  const dIn = [dx * k * (1 - 0.6 / Math.max(S.W, S.D) * 2), dz * k * (1 - 0.6 / Math.max(S.W, S.D) * 2)], goal = nearFree(dIn[0], dIn[1]);
+  S.door = [S.x + dx * k, S.z + dz * k]; S.doorIn = [S.x + cx(goal % nx), S.z + cz(Math.floor(goal / nx))];
+  const B = S.b, kb = B ? 1 / Math.max(Math.abs(dx) / (B.w / 2 + 0.7), Math.abs(dz) / (B.d / 2 + 0.7), 0.01) : k * 1.15; const ke = Math.max(k, Math.min(kb, 1 - 3 / (Math.hypot(dx, dz) || 1))); S.exit = [S.x + dx * ke, S.z + dz * ke];   // through the outer wall, but never past the assembly area
+  // distance to the door over the walking grid (Dijkstra, 8 neighbours)
+  const dist = new Float32Array(N).fill(Infinity), H = [goal]; dist[goal] = 0;
+  while (H.length) { let bi = 0; for (let q = 1; q < H.length; q++) if (dist[H[q]] < dist[H[bi]]) bi = q; const u = H[bi]; H[bi] = H[H.length - 1]; H.pop(); const ui = u % nx, uj = (u - ui) / nx;
+    for (let a = -1; a <= 1; a++) for (let b2 = -1; b2 <= 1; b2++) { if (!a && !b2) continue; const vi = ui + a, vj = uj + b2; if (vi < 0 || vj < 0 || vi >= nx || vj >= nz) continue; const v = vj * nx + vi; if (blk[v]) continue;
+      if (a && b2 && (blk[uj * nx + vi] || blk[vj * nx + ui])) continue; const nd = dist[u] + (a && b2 ? 1.414 : 1); if (nd < dist[v]) { if (dist[v] === Infinity) H.push(v); dist[v] = nd; } } }
+  S.plan = { c, nx, nz, blk, dist, cell, cx, cz, nearFree };
+  // who leaves when: nearest the door first, the teacher or leader last (they check the room)
+  const P = S.people, up = w => { const q = nearFree(w.x - S.x, w.z - S.z); return [S.x + cx(q % nx), S.z + cz(Math.floor(q / nx)), dist[q]]; };
+  for (const w of P) { const u = up(w); w.up = [u[0], u[1]]; w.pd = u[2] + Math.hypot(u[0] - w.x, u[1] - w.z) / c; }
+  P.slice().sort((a, b) => (a.lead ? 1e6 : 0) + a.pd - ((b.lead ? 1e6 : 0) + b.pd)).forEach((w, i) => { w.qi = i; w.ord = i; w.door = S.door; });
+  // places at the assembly area: rows of five, 1 m apart, behind the marshal as seen from the building; first out stands at the far end
+  const ax = S.asm[0] - S.exit[0], az = S.asm[1] - S.exit[1], al = Math.hypot(ax, az) || 1, fx = ax / al, fz = az / al, sxv = -fz, szv = fx;
+  P.forEach(w => { const r = Math.floor(w.ord / 5), col = (w.ord % 5) - 2; w.slot = [S.asm[0] + fx * (1.5 + r * 1.0) + sxv * (col * 1.0 - 0.5), S.asm[1] + fz * (1.5 + r * 1.0) + szv * (col * 1.0 - 0.5)]; });
+  const rows = Math.ceil(P.length / 5); P.forEach(w => { const r = Math.floor(w.ord / 5), col = (w.ord % 5) - 2, rr = rows - 1 - r; w.slot = [S.asm[0] + fx * (1.5 + rr * 1.0) + sxv * (col * 1.0 - 0.5), S.asm[1] + fz * (1.5 + rr * 1.0) + szv * (col * 1.0 - 0.5)]; });
+}
+// one step toward (tx, tz) at speed sp that keeps 0.5 m from everyone and gives way to people ahead who left earlier
+function drStepTo(w, S, tx, tz, sp, dt) {
+  const dx = tx - w.x, dz = tz - w.z, d = Math.hypot(dx, dz); if (d < 0.08) { w.v = 0; return true; }
+  const ux = dx / d, uz = dz / d; let k = 1;
+  for (const o of S.people) { if (o === w) continue; const ox = o.x - w.x, oz = o.z - w.z, od = Math.hypot(ox, oz); if (od > 1.1) continue;
+    const ahead = od > 1e-6 ? (ox * ux + oz * uz) / od : 1; if (ahead > 0.35 && (o.ord < w.ord || !o.go || o.atA)) k = Math.min(k, Math.max(0, (od - 0.6) / 0.5)); }
+  if ((w.wait || 0) > 2.5) k = Math.max(k, 0.35);   // after a long wait, edge forward (the 0.5 m rule below still holds)
+  let s = Math.min(d, sp * dt * k); if (s <= 1e-4) { w.v = 0; w.wait = (w.wait || 0) + dt; return false; }
+  let nx = w.x + ux * s, nz = w.z + uz * s;
+  // never closer than 0.5 m to anyone: try straight on, then a little to either side
+  const ok = (x, z) => { for (const o of S.people) { if (o === w) continue; const nd = Math.hypot(o.x - x, o.z - z); if (nd < 0.5 && nd < Math.hypot(o.x - w.x, o.z - w.z)) return false; } if (S.plan && !w.out && !w.atDoor) { const q = S.plan.cell(x - S.x, z - S.z); if (q >= 0 && S.plan.blk[q] && !w.seated) return false; } return true; };
+  if (!ok(nx, nz)) { let moved = false; for (const a of [0.6, -0.6, 1.1, -1.1]) { const ca = Math.cos(a), sa = Math.sin(a), vx = ux * ca - uz * sa, vz = ux * sa + uz * ca, px = w.x + vx * s * 0.7, pz = w.z + vz * s * 0.7; if (ok(px, pz)) { nx = px; nz = pz; moved = true; break; } } if (!moved) { w.v = 0; w.wait = (w.wait || 0) + dt; return false; } }
+  w.hx = (nx - w.x) / s || w.hx; w.hz = (nz - w.z) / s || w.hz; const l = Math.hypot(w.hx, w.hz) || 1; w.hx /= l; w.hz /= l; w.x = nx; w.z = nz; w.s += s; w.v = sp * k; w.hold = false; w.wait = 0; return false;
+}
+// next point on the walking grid toward the door
+function drNextOnGrid(w, S) { const P = S.plan, q = P.cell(w.x - S.x, w.z - S.z); if (q < 0 || P.dist[q] === Infinity) return S.doorIn;
+  const qi = q % P.nx, qj = (q - qi) / P.nx; let best = q, bd = P.dist[q];
+  for (let a = -1; a <= 1; a++) for (let b = -1; b <= 1; b++) { const vi = qi + a, vj = qj + b; if (vi < 0 || vj < 0 || vi >= P.nx || vj >= P.nz) continue; const v = vj * P.nx + vi; if (P.blk[v] || a && b && (P.blk[qj * P.nx + vi] || P.blk[vj * P.nx + qi])) continue; if (P.dist[v] < bd) { bd = P.dist[v]; best = v; } }
+  const tx = S.x + P.cx(best % P.nx), tz = S.z + P.cz(Math.floor(best / P.nx));
+  // off the cell centre, the straight line can clip a keep-clear corner: then line up on the centre of this cell first
+  const mx = (w.x + tx) / 2, mz = (w.z + tz) / 2, qm = P.cell(mx - S.x, mz - S.z); if (qm >= 0 && P.blk[qm]) return [S.x + P.cx(qi), S.z + P.cz(qj)];
+  return best === q ? S.doorIn : [tx, tz]; }
 function drDoor(S) { const dx = S.asm[0] - S.x, dz = S.asm[1] - S.z, ax = Math.abs(dx) / (S.W / 2 + 0.5), az = Math.abs(dz) / (S.D / 2 + 0.5), k = 1 / Math.max(ax, az, 0.01); return [S.x + dx * k, S.z + dz * k]; }
 function drMove(w, x, z, sp, dt) { const dx = x - w.x, dz = z - w.z, d = Math.hypot(dx, dz); if (d < 0.15) { w.v = 0; w.hold = true; return true; } const s = Math.min(d, sp * dt); w.x += dx / d * s; w.z += dz / d * s; w.hx = dx / d; w.hz = dz / d; w.s += s; w.v = sp; w.hold = false; return false; }
 function drStepPeople(dt) { const E = DS.eq, shaking = E.t < E.dur, after = (E.shake || 0) > 0.15 && !shaking, since = E.t - E.dur;
   for (const w of DR.ppl) { let target = 0;
     if (w.role === 'marshal') { w.hold = true; target = shaking ? 1 : 0; if (!shaking && w.site) w.hx = Math.sin(DS_TIME * 0.7) * 0.4 + (w.site.x - w.x > 0 ? 0.6 : -0.6); }
-    else if (w.role === 'drill') { const S = w.site, slot = [S.asm[0] + ((w.qi % 5) - 2) * 0.9 - 2.5, S.asm[1] + (Math.floor(w.qi / 5) + 1) * 0.9];
+    else if (w.role === 'drill') { const S = w.site;
       if (shaking || after) { target = 1; w.v = 0; w.hold = true; }
-      else if (since > 1.5 + w.qi * 0.55) { if (!w.out) { if (drMove(w, w.door[0], w.door[1], 1.35, dt)) w.out = true; } else if (!w.atA) { if (drMove(w, slot[0], slot[1], 1.35, dt)) { w.atA = true; drFace(w, S.asm[0], S.asm[1] - 3); } } } }
+      else if (!S.plan) { if (since > 1.5 + w.qi * 0.55) { if (!w.out) { if (drMove(w, w.door[0], w.door[1], 1.35, dt)) w.out = true; } else if (!w.atA && drMove(w, w.slot ? w.slot[0] : S.asm[0], w.slot ? w.slot[1] : S.asm[1], 1.35, dt)) w.atA = true; } }
+      else if (since > 1.5 + w.ord * 0.7) { w.go = true;
+        if (!w.stood) { w.seated = true; if (drStepTo(w, S, w.up[0], w.up[1], 0.9, dt) || Math.hypot(w.up[0] - w.x, w.up[1] - w.z) < 0.12) { w.stood = true; w.seated = false; } }
+        else if (!w.out) { const q = w.atDoor || Math.hypot(S.doorIn[0] - w.x, S.doorIn[1] - w.z) < 0.35 ? S.door : drNextOnGrid(w, S); if (q === S.door) { w.atDoor = true; if (drStepTo(w, S, S.door[0], S.door[1], 1.2, dt)) w.out = true; } else drStepTo(w, S, q[0], q[1], 1.2, dt); }
+        else if (!w.ex) { if (drStepTo(w, S, S.exit[0], S.exit[1], 1.35, dt)) w.ex = true; }
+        else if (!w.atA) { if (drStepTo(w, S, w.slot[0], w.slot[1], 1.35, dt)) { w.atA = true; w.v = 0; w.hold = true; drFace(w, S.asm[0], S.asm[1]); } } } }
     else if (w.role === 'by') { const R = w.rep;
       if (R && R.go && !w.fled) { w.fled = 1; const dx = w.x - R.b.x, dz = w.z - R.b.z, l = Math.hypot(dx, dz) || 1; w.run = [w.x + dx / l * (14 + Math.random() * 8), w.z + dz / l * (14 + Math.random() * 8)]; w.tr = E.t; }
       if (w.fled === 1) { target = 0; if (drMove(w, w.run[0], w.run[1], 3.6, dt) || E.t - w.tr > 6) { w.fled = 2; w.tc = E.t; drFace(w, w.x * 2 - R.b.x, w.z * 2 - R.b.z); } }
