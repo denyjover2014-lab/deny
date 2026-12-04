@@ -6,12 +6,14 @@ import BrainWorker from './ai/brain.worker.js?worker&inline';
 import { CityRenderer } from './engine/renderer.js';
 import { CommandBar } from './ui/commandBar.js';
 import { PanelManager } from './ui/panelManager.js';
+import { ROSTER } from './ai/roster.js';
+import { esc } from './ui/commandBar.js';
 import city from './data/city/iloilo.json';   // extracted from the main app by tools/extract-city.py
 
 const $ = s => document.querySelector(s);
 const view = new CityRenderer($('#gl'));
 const sim = new SimWorker(), brain = new BrainWorker(); window.__workers = { sim, brain };   // for the headless checks
-const MEM_KEY = 'iloilo-superai-memory-v1', AUTO = new Set(['traffic.hotspot', 'fix.applied', 'fix.none', 'fix.outcome', 'learned', 'crowd.dense']);
+const MEM_KEY = 'iloilo-superai-memory-v1', AUTO = new Set(['traffic.hotspot', 'fix.applied', 'fix.none', 'fix.outcome', 'learned', 'crowd.dense', 'advisory.issued']);
 const state = { events: [], frames: 0, drawn: 0, fps: 0, simMs: 0, t: 0, kpi: {}, counts: [], calls: 0, pending: null, briefings: 0, lastBriefing: null, applied: [], errors: [] };
 window.__app = state; window.__view = view;   // read by the headless checks
 
@@ -20,6 +22,20 @@ const toast = msg => { const d = document.createElement('div'); d.textContent = 
 let askId = 0;
 const cmdbar = new CommandBar($('#cmd'), { suggestions: () => panels.suggestions(), onRun: run });
 $('#ask').addEventListener('click', () => cmdbar.open());
+$('#alert').addEventListener('click', () => run('bulletin'));
+
+// ---- the Agents page: the alert and bulletin, risk by district, and every agent with what it did last
+const ago = ms => (ms < 60000 ? Math.round(ms / 1000) + ' s' : Math.round(ms / 60000) + ' min') + ' ago';
+panels.agentsView = () => {
+  const a = state.advisory, now = Date.now();
+  const alert = a ? `<div class="bulletin" data-level="${a.level}"><b>${esc(a.name)}</b>${a.why ? `<p><b>${esc(a.why[0].toUpperCase() + a.why.slice(1))}.</b></p>` : ''}${a.lines.slice(1, -1).map(t => `<p>${esc(t)}</p>`).join('')}<small>${esc(a.lines[a.lines.length - 1])}</small></div>`
+    : '<div class="bulletin" data-level="0"><b>Normal</b><p>No hazard in effect. Try "plan typhoon".</p></div>';
+  const risk = state.risk ? `<h3>Risk by district</h3><div class="risk">${state.risk.map(r => `<div class="bar" title="${esc(r.why.join(', ') || 'low')}"><span>${esc(r.district)}</span><i style="--w:${r.score}%;--c:${r.score >= 60 ? '#e03131' : r.score >= 35 ? '#f76707' : r.score >= 15 ? '#fab005' : '#2f9e44'}"></i><b>${r.score}</b></div>`).join('')}</div>` : '';
+  const cards = ROSTER.map(g => { const mine = state.events.filter(e => e.by === g.id && e.text), last = mine[mine.length - 1], live = last && now - last.at < 20000;
+    return `<div class="agent" data-g="${g.group}"><div class="hd"><span class="dot${live ? ' live' : ''}"></span><b>${esc(g.name)}</b><small>${mine.length || ''}</small></div><p>${esc(g.role)}</p>${last ? `<q>${esc(last.text)}</q><small>${ago(now - last.at)}</small>` : ''}</div>`; }).join('');
+  return `${alert}${risk}<h3>The team <small>${ROSTER.length} agents · sense · think · act</small></h3><div class="agents">${cards}</div>`;
+};
+setInterval(() => panels.refreshAgents(), 2000);
 $('#dock-t').addEventListener('click', () => { panels.toggle(); requestAnimationFrame(() => view.resize()); });
 $('#dock').addEventListener('click', e => { const b = e.target.closest('[data-run]'); if (b) run(b.dataset.run); });
 
@@ -63,7 +79,11 @@ brain.onmessage = e => {
   const m = e.data;
   if (m.type === 'capacity') { sim.postMessage({ type: 'capacity', changes: m.changes }); view.updateCapacity(m.changes); state.closed = m.changes.filter(c => c.to === 0).length; }
   else if (m.type === 'brainReady') { state.brainReady = true; state.brainMs = m.ms; }
-  else if (m.type === 'event') { const ev = m.e; state.events.push(ev); if (state.events.length > 300) state.events.shift();
+  else if (m.type === 'event') { const ev = m.e; ev.at = Date.now(); state.events.push(ev); if (state.events.length > 300) state.events.shift();
+    if (ev.type === 'advisory.issued') { state.advisory = ev.data; const b = $('#alert'); b.dataset.level = ev.data.level; b.textContent = ev.data.name; b.title = ev.text + ' (simulated): click for the bulletin'; }
+    else if (ev.type === 'risk.updated') state.risk = ev.data.risk;
+    else if (ev.type === 'responders.reach') for (const a of ev.data.arcs) view.addArc(a.from, a.to, a.color);
+    if (ev.text) panels.refreshAgents();
     // what the agents do on their own (not in answer to a request) shows as a toast
     if (!state.asking && AUTO.has(ev.type)) toast((ev.by[0].toUpperCase() + ev.by.slice(1)) + ': ' + ev.text); }
   else if (m.type === 'memory') { try { localStorage.setItem(MEM_KEY, JSON.stringify(m.memory)); state.memorySaved = (state.memorySaved || 0) + 1; } catch (e) { /* private mode: learning lasts this session only */ } }

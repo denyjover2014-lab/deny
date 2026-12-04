@@ -130,6 +130,19 @@ person: "grid down"
 | Traffic watcher + Doctor (autopilot) | live traffic every half second | A queue that lasts 20 s calls the Doctor (at most once per 90 s). It tests fixes from the live state, applies one only if it clears the 10% bar, then measures the street from 50 to 60 s later |
 | Learner | fix tests and outcomes | Records what happened (below) |
 
+**The agents that weigh the whole picture** (`src/ai/superAgents.js`). They run once every direct reaction to a change has finished (the `city.settled` event):
+
+| Agent | Does |
+|---|---|
+| Forecaster | The storm hour by hour, with the pumps, drains and tide as they are: when streets start closing, the peak, when every street is passable again. Same water model as the mesh. |
+| Responders | Ambulance (St. Paul's Hospital) and fire-truck (Bureau of Fire Protection) travel times to every district, from the router with live traffic and every closure. Flags a district as *much slower* (over 1.5× normal + 2 min) or *no road*. These are the only hospital and fire station in the map data. |
+| Risk | One index per district from 0 to 100. It combines the share of streets flooded shut, the buildings badly damaged by the quake, cut-off or much slower responders, and grid power. **The weights are this prototype's own choice.** |
+| Critic | Checks the other agents and finds what would help most. Today it checks four things: <ul><li>generators at the pumping stations when the grid is down (it computes the km of street they would reopen);</li><li>high tide shutting the outfalls;</li><li>open spaces under water, so it sends people only to dry ones;</li><li>districts with no road to the hospital while EMS calls are high.</li></ul> It also checks that the relief mode and the relief auction agree. |
+| Advisory | A public alert level (Normal, Advisory, Watch, Warning) and a bulletin. **Simulated, not an official PAGASA, PHIVOLCS or CDRRMO notice**, and the bulletin says so. The thresholds are the prototype's own. |
+| Planner | `plan typhoon` / `plan earthquake` / `plan flood` applies the scenario and lists ordered steps (Now, Next hours, After). Each step names the agent that found it. |
+
+The relief convoy now bids with the router: the real road time around every closure, and it declines only if no road is left. The Router agent tells the mesh whether City Hall can still reach Mandurriao by road, so the mesh's relief mode and the auction agree. On this map, the 1948 quake closes all 8 listed river bridges, but a road along the river by Diversion Road still reaches Mandurriao.
+
 A chain is cut at depth 8, an agent never hears its own events, and an agent that throws becomes an `agent.error` event instead of breaking the chain.
 
 **What it learns** (`src/ai/learner.js`, saved in the browser's localStorage and restored on the next visit):
@@ -154,6 +167,8 @@ Limits: the outcome is measured on the one street that was queuing, by standing 
 | `status Diversion`, `status Ledesma` | Vehicles, standing and mean km/h on a street. "Diversion" means Benigno S. Aquino Jr. Avenue. |
 | `go to Jaro`, `go to Iloilo Bridge`, `go to SM City` | Moves the camera. It knows districts, named places, gates, bridges, chargers, pumps and street names. |
 | `why flood level`, `why relief mode`, `mesh` | The causal chain, or the whole mesh. |
+| `plan typhoon`, `plan earthquake`, `plan flood` | Applies the scenario; the Planner orders the steps the agents found. |
+| `forecast`, `risk`, `bulletin`, `ambulances`, `check`, `agents` | The Forecaster, Risk, Advisory, Responders and Critic agents, and the whole team with what each did last. |
 | `activity` | The recent event chains, oldest first. |
 | `what have you learned` | Fix records by kind of place, prediction accuracy, learned wordings. |
 | `autopilot on`, `autopilot off` | Lets the Traffic Doctor act on live queues by itself (on by default). Its actions show as notices. |
@@ -175,13 +190,15 @@ The script asks six questions and prints each answer, and whether it passed the 
 
 ## Verified (in this repository)
 
-* **Tests:** `npm test` runs 48 tests.
-  * The 11 agent tests check:
+* **Tests:** `npm test` runs 51 tests.
+  * The 14 agent tests check:
     * the bus's chains, depth limit and error events;
     * the learner's pruning, scoring, accuracy and phrases, plus save and load;
     * on the whole city: grid down while raining sets off the energy and router agents; the 1948 quake sets off bridge closures, EMS, relief and evacuation advice;
     * a new wording is learned;
-    * the autopilot finds a live queue, tests fixes and records what it learned.
+    * the autopilot finds a live queue, tests fixes and records what it learned;
+    * the forecaster matches the mesh (peak 1.04 at 2 h for 40 mm/h);
+    * a typhoon plan: right after the closures, Jaro has no road to the hospital; the Critic asks for generators, dry shelters and staged ambulances; the alert goes to Warning; after `reset`, every agent stands down.
   * The 12 city tests check:
   * the network is connected, with estimated signals;
   * routes go around a closed bridge and come back when it reopens;
@@ -203,10 +220,14 @@ The script asks six questions and prints each answer, and whether it passed the 
   * After loading, no main-thread task took longer than about 150 ms. On this software renderer, the long tasks are frames.
   * It draws 12–15 fps here, on a CPU renderer drawing 1.26 million building vertices. A real GPU is much faster, but that was not measured here.
 
+**Fixed along the way:** the router kept each street's cost from the last traffic sample. A full refresh right after a closure therefore still routed over the closed street until the next sample, a few seconds later. Every full refresh now re-prices from the current closures.
+
 ## Not done yet
 
 * Signal locations and timings are estimated. Replace them with the city's list when available (`net.addSignal`).
 * Evacuation centres are OSM open spaces, not the CDRRMO list. Wharf depth is illustrative.
 * Evacuating vehicles and buses do not have their own trips yet. Walkers do.
 * The building damage shows as numbers, not on the buildings themselves.
+* District risk is shown as bars in the Agents tab, not coloured on the map.
+* The Planner applies its scenario to the live city. It does not run it in a separate sandbox.
 * The flood overlay shows depth by hazard class. The pump and drain relief is applied to the streets but not drawn.

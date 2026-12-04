@@ -12,6 +12,8 @@ import { Commander } from '../src/ai/commander.js';
 import { EventBus } from '../src/ai/events.js';
 import { Learner } from '../src/ai/learner.js';
 import { wireAgents } from '../src/ai/agents.js';
+import { wireSuperAgents } from '../src/ai/superAgents.js';
+import { parseIntent } from '../src/ai/commander.js';
 
 describe('event bus', () => {
   it('links each event to its cause and lists the consequences in order', () => {
@@ -89,6 +91,7 @@ describe('agents on the whole city', () => {
     };
     const tools = makeTools({ world, mesh, getStats: () => stats, getState: () => state, router, demand: makeDemand(world), capacity: 3000 });
     agents = wireAgents({ bus, mesh, world, router, demand: makeDemand(world), tools, actions, learner, getState: () => state, getStats: () => stats, capacity: 3000, seconds: 20 });
+    wireSuperAgents({ bus, mesh, world, router, tools, A: agents });
     C = new Commander({ tools, mesh, actions, world, bus, learner, agents });
   }, 120000);
 
@@ -114,8 +117,10 @@ describe('agents on the whole city', () => {
     expect(after(req, 'routes.refreshed').length).toBe(1);
     expect(after(req, 'evac.advised').length).toBe(1);
     expect(after(req, 'ems.load')[0].data.callsPerHour).toBeGreaterThan(100);
-    const plan = after(req, 'relief.planned')[0]; expect(plan.text).toMatch(/PN boat|helicopter/);
-    expect(mesh.get('relief_mode')).toMatch(/^(sea|air)/);          // the mesh and the auction agree
+    // the router still finds a road around the closed bridges (along the river, by Diversion Road), so the convoy goes,
+    // and the mesh's relief mode says the same
+    const plan = after(req, 'relief.planned')[0]; expect(plan.text).toMatch(/road convoy \(by road, about \d+ min around the closures\)/);
+    expect(mesh.get('far_bank_road')).toBe(true); expect(mesh.get('relief_mode')).toBe('road');
     expect(b.toolResults.chain.length).toBeGreaterThan(5);
     await C.ask('reset');
   });
@@ -125,6 +130,38 @@ describe('agents on the whole city', () => {
     const b = await C.ask('make it pour over the city'); expect(b.title).toMatch(/Rain 30/); expect(b.lines[0].text).toMatch(/learned/);
     await C.ask('reset');
     expect((await C.ask('activity')).lines.length).toBeGreaterThan(3);
+  });
+  it('understands the new requests, and "go to" a hospital still moves the camera', () => {
+    expect(parseIntent('plan quake')).toEqual({ kind: 'plan', scenario: 'earthquake' });
+    expect(parseIntent('prepare for bagyo').scenario).toBe('typhoon');
+    expect(parseIntent('ambulances').kind).toBe('responders');
+    expect(parseIntent('go to St. Paul’s Hospital').kind).toBe('goto');
+    expect(parseIntent('what is the flood risk').kind).toBe('risk');
+    expect(parseIntent('what am I missing').kind).toBe('check');
+  });
+  it('the forecaster gives the storm hour by hour, calibrated like the mesh', async () => {
+    const b = await C.ask('rain 40 mm for 2 h'), f = agents.forecast();
+    expect(f.peak).toMatchObject({ h: 2, F: 1.04 }); expect(f.first.h).toBeLessThanOrEqual(1); expect(f.clear.h).toBeGreaterThan(2);
+    expect(b.lines.some(l => l.by === 'forecaster' && /peak level 1.04 at 2 h/.test(l.text))).toBe(true);
+    await C.ask('reset');
+  });
+  it('a typhoon plan: responders cut off right after the closures, the critic finds generators and dry shelters, the advisory warns', async () => {
+    const b = await C.ask('plan typhoon'), req = lastRequest();
+    // the router re-prices closed streets on every full refresh, so the cut-off shows at once, not a few seconds later
+    const reach = after(req, 'responders.reach')[0]; expect(reach.text).toMatch(/no road to .*Jaro/);
+    expect(agents.responders()[0].to.find(t => t.district === 'Jaro').min).toBeNull();
+    const flags = after(req, 'critic.flag').map(e => e.data.id); expect(flags).toEqual(expect.arrayContaining(['gensets', 'shelters', 'staging']));
+    expect(after(req, 'risk.updated')[0].data.risk[0].score).toBeGreaterThanOrEqual(60);
+    const adv = after(req, 'advisory.issued')[0].data; expect(adv.level).toBe(3); expect(adv.lines.at(-1)).toMatch(/not an official/);
+    const steps = b.toolResults.plan; expect(steps.length).toBeGreaterThanOrEqual(6);
+    const order = { Now: 0, 'Next hours': 1, After: 2 }; expect(steps.map(s => order[s.phase])).toEqual(steps.map(s => order[s.phase]).slice().sort());
+    expect(steps.some(s => s.agent === 'critic' && /generators/.test(s.text))).toBe(true);
+    expect(new Set(steps.map(s => s.agent)).size).toBeGreaterThanOrEqual(5);
+    // after the storm, every agent stands down
+    await C.ask('reset'); const back = lastRequest();
+    expect(after(back, 'advisory.issued')[0].data.level).toBe(0);
+    expect(after(back, 'responders.reach')[0].text).toMatch(/every district again/);
+    expect(agents.risk()[0].score).toBeLessThan(15); expect(agents.check()).toEqual([]);
   });
   it('the autopilot finds a live queue, tests fixes, and learns from them', () => {
     let doctor = 0;

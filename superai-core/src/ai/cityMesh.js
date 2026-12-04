@@ -24,6 +24,8 @@ export function floodLevelAfter(R, hours, F0 = 0) {
   for (let t = 0; t < hours - 1e-9; t += h) F = R > C ? Math.min(APP.maxLevel, F + h * (R - C) / APP.riseDiv) : Math.max(0, F - h * F / APP.recedeH * (1 - R / C) - (F < 0.01 ? h : 0));
   return F;
 }
+// Share of the gravity outfalls still open: the rising river closes them; high tide (taob, 1.4 m+) shuts most of the rest
+export const outfallsOpen = (F, tide) => Math.max(0, Math.min(1, 1.3 - F * 0.9)) * (tide >= 1.4 ? 0.3 : 1);
 // Depth (m) of standing water on ground of hazard class k (1 very high ... 4 low) at flood level F.
 export const classDepth = (k, F) => (k >= 1 && k <= 4 && F >= APP.ON[k - 1] ? APP.CD[k] * APP.HW[k] * F : 0);
 // MMDA gauge -> share of normal road capacity
@@ -58,6 +60,7 @@ export function cityMesh(world) {
    .input('quake_z', q0.z, { unit: 'm', provenance: PV.SIM, label: 'Epicentre z', source: q0.name })
    .input('wind_kt', 8, { unit: 'kt', provenance: PV.EST, label: 'Wind', source: 'PAGASA' })
    .input('grid_ok', true, { label: 'Power grid up', provenance: PV.EST, source: 'MORE Power status when connected' })
+   .input('far_bank_road', null, { label: 'Open road from City Hall to Mandurriao', provenance: PV.SIM, source: 'the Router agent, after every closure (unknown: use the bridge rule)' })
    .input('ev_util', 0.4, { label: 'Share of EV charging points in use', provenance: PV.EST, source: 'assumption until operators share data' });
 
   // ---- water
@@ -65,7 +68,7 @@ export function cityMesh(world) {
   M.model('runoff_mmph', ['rain_mmph', 'drain_mmph'], (r, d) => Math.max(0, r - d), { unit: 'mm/h', label: 'Water the drains cannot take' });
   M.model('flood_level', ['rain_mmph', 'rain_hours'], (r, h) => Math.round(floodLevelAfter(r, h) * 100) / 100, { label: 'Flood level (1.0 = 26 Sep 2025)', note: 'app water model: rises (R − 12)/54 per hour' });
   M.model('pumps_online', ['grid_ok'], ok => (ok ? world.pumps.filter(p => p.status === 'running').length : 0), { label: 'Pumping stations running', note: 'they need the grid (no gensets in the data)' });
-  M.model('outfalls_open', ['flood_level', 'tide_m'], (F, t) => Math.max(0, Math.min(1, 1.3 - F * 0.9)) * (t >= 1.4 ? 0.3 : 1), { label: 'Gravity outfalls open', note: 'app: closed by the river as the flood rises; high tide (taob, 1.4 m+) shuts most of the rest (assumption)' });
+  M.model('outfalls_open', ['flood_level', 'tide_m'], outfallsOpen, { label: 'Gravity outfalls open', note: 'app: closed by the river as the flood rises; high tide (taob, 1.4 m+) shuts most of the rest (assumption)' });
   const fx = world.floodFx;   // per-link flood exposure, precomputed in prepareCity
   M.model('flood_roads', ['flood_level', 'pumps_online', 'outfalls_open'], (F, p, g) => fx ? fx.summary(F, p, g) : { km_closed: 0, km_no_light: 0, km_slow: 0 }, { label: 'Flooded roads', note: 'MMDA gauge on every street segment' });
   // ---- earthquake
@@ -80,10 +83,11 @@ export function cityMesh(world) {
   M.model('ev_online', ['grid_ok'], ok => (ok ? ports : 0), { label: 'EV charging points working', note: `${world.ev.length} public sites from the app` });
   M.model('ev_load_kw', ['grid_ok', 'ev_util'], (ok, u) => (ok ? Math.round(kwMax * u) : 0), { unit: 'kW', label: 'EV charging load', note: 'typical ratings: DC 50 kW, AC 7.4 kW (assumption)' });
   M.model('shelter_power', ['grid_ok'], ok => (ok ? 'grid' : 'rooftop solar + EV battery backup'), { label: 'Shelter power' });
+  // road when the router finds an open road (or, without one, a river bridge at half capacity or more); otherwise
   // the same limits the relief auction's bidders use: helicopter in wind under 35 kt and rain under 30 mm/h,
   // boat (1.2 m draft) with at least 0.5 m under the keel at the wharf at this tide
   const wharfDepth = Math.max(0, ...(world.wharves || []).map(w => w.depthAtMLLW));
-  M.model('relief_mode', ['bridge_cap', 'wind_kt', 'rain_mmph', 'tide_m'], (b, w, r, t) => (b >= 0.5 ? 'road' : w < 35 && r < 30 ? 'air (PAF helicopter)' : wharfDepth + t - 1.2 >= 0.5 ? 'sea (PN boat)' : 'wait for conditions'), { label: 'Relief mode' });
+  M.model('relief_mode', ['bridge_cap', 'wind_kt', 'rain_mmph', 'tide_m', 'far_bank_road'], (b, w, r, t, road) => ((road === null ? b >= 0.5 : road) ? 'road' : w < 35 && r < 30 ? 'air (PAF helicopter)' : wharfDepth + t - 1.2 >= 0.5 ? 'sea (PN boat)' : 'wait for conditions'), { label: 'Relief mode' });
   return M.recompute();
 }
 
@@ -110,6 +114,7 @@ export function prepareCity(world) {
   // buildings: footprint centre, height, class under it
   const B = world.city.buildings, bx = new Float32Array(B.length), bz = new Float32Array(B.length), bh = new Float32Array(B.length), bc = new Uint8Array(B.length);
   B.forEach((b, k) => { const r = b[1]; let x = 0, z = 0; for (let i = 0; i < r.length; i += 2) { x += r[i]; z += r[i + 1]; } bx[k] = x / (r.length / 2); bz[k] = z / (r.length / 2); bh[k] = b[0]; bc[k] = F.at(bx[k], bz[k]); });
+  world.bld = { x: bx, z: bz, h: bh, cls: bc };   // building centres, heights and hazard class: per-district damage
   world.damage = q => { if (!(q.M > 0)) return { complete: 0, extensive: 0, moderate: 0, maxI: 0 };
     let c = 0, e = 0, m = 0, mx = 0; for (let k = 0; k < B.length; k++) { const I = intensity(q, bx[k], bz[k], bc[k]), f = fragility(I, bh[k]); c += f.complete; e += f.extensive; m += f.moderate; if (I > mx) mx = I; }
     const s = APP.cityBuildings / B.length; return { complete: Math.round(c * s), extensive: Math.round(e * s), moderate: Math.round(m * s), maxI: Math.round(mx * 10) / 10 }; };

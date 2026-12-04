@@ -12,6 +12,7 @@
 //   crowding (live walkers)              -> Evacuation: crowd.dense, with the next open space to send people to
 import { findHotspot, diagnose } from './trafficDoctor.js';
 import { Learner, FIX_NAMES } from './learner.js';
+import { roadTime } from './swarm.js';
 
 const r1 = v => Math.round(v * 10) / 10;
 const ROMAN = ['0', 'I', 'II', 'III', 'IV', 'V', 'VI', 'VII', 'VIII', 'IX', 'X'], peis = I => ROMAN[Math.max(0, Math.min(10, Math.round(I)))];
@@ -34,12 +35,17 @@ export function wireAgents({ bus, mesh, world, router, demand, tools, actions, l
       const parts = [kc !== kb && `impassable ${kb} → ${kc} km`, R.km_no_light !== Rb.km_no_light && `closed to light vehicles ${Rb.km_no_light} → ${R.km_no_light} km`, kc === kb && R.km_no_light === Rb.km_no_light && `slower ${Rb.km_slow} → ${R.km_slow} km`].filter(Boolean);
       bus.emit('roads.closed', { km: kc, from: kb, noLight: R.km_no_light, slow: R.km_slow, deepest: R.deepest }, { by: 'watcher', cause: c, text: 'Streets ' + parts.join(', '), provenance: 'Estimated' }); }
     if (now.grid !== before.grid) bus.emit(now.grid ? 'grid.up' : 'grid.down', { pumps: now.pumps, ev: now.ev }, { by: 'watcher', cause: c, text: now.grid ? 'Power back' : 'Power grid down', provenance: 'Estimated' });
+    now.relief = mesh.get('relief_mode');   // the Router may have found (or lost) the road to the far bank meanwhile
     if (now.relief !== before.relief) bus.emit('relief.mode', { mode: now.relief, from: before.relief }, { by: 'watcher', cause: c, text: now.relief === 'road' ? 'Relief can go by road again' : `Relief mode: ${now.relief}` });
     before = now;
+    // every direct reaction has run: the agents that weigh the whole picture (risk, critic, advisory) go now
+    bus.emit('city.settled', {}, { by: 'watcher', cause: c });
   }, 'watcher');
 
   // ---- Router: any closure or reopening means new shortest-time trees (the sim worker refreshes its own copy)
-  const reroute = e => { if (A.rerouted === e.cause) return; A.rerouted = e.cause; const t0 = Date.now(); router.refreshAll(); bus.emit('routes.refreshed', { trees: router.dest.length, ms: Date.now() - t0 }, { by: 'router', cause: e, text: `Routes to ${router.dest.length} destinations recomputed around the closures` }); };
+  const HALL = { x: 150, z: 280 }, FAR = { x: -3900, z: -1700 }, farRoad = () => { const t = roadTime({ from: HALL, to: FAR }, { world, router }); if (t !== undefined && mesh.get('far_bank_road') !== (t !== null)) mesh.set({ far_bank_road: t !== null }); };
+  farRoad();
+  const reroute = e => { if (A.rerouted === e.cause) return; A.rerouted = e.cause; const t0 = Date.now(); router.refreshAll(); farRoad(); bus.emit('routes.refreshed', { trees: router.dest.length, ms: Date.now() - t0 }, { by: 'router', cause: e, text: `Routes to ${router.dest.length} destinations recomputed around the closures` }); };
   bus.on('bridge.*', reroute, 'router'); bus.on('roads.closed', reroute, 'router');
 
   // ---- Energy: the grid feeds the pumps and the chargers; shelters fall back to solar and EV batteries
@@ -50,10 +56,14 @@ export function wireAgents({ bus, mesh, world, router, demand, tools, actions, l
   const ems = e => { const n = mesh.get('ems_calls_ph'); if (A.emsLast === n) return; A.emsLast = n; bus.emit('ems.load', { callsPerHour: n }, { by: 'ems', cause: e, text: `EMS calls expected: ${n} per hour`, provenance: 'Simulation' }); };
   bus.on('quake.felt', ems, 'ems'); bus.on('roads.closed', ems, 'ems');
 
-  // ---- Relief: when a river crossing closes or the city shakes hard, re-run the auction for the far bank
-  const relief = e => { if (A.reliefFor === e.cause) return; A.reliefFor = e.cause; const r = tools.planRelief.run({ from: { x: 150, z: 280 }, to: { x: -3900, z: -1700 }, crossesRiver: true }).value, w = r.winner;
+  // ---- Relief: after every scenario change, once the Router has run, re-run the auction for the far bank
+  const auction = () => tools.planRelief.run({ from: HALL, to: FAR, crossesRiver: true }).value;
+  // a new asset, or the same one with the trip a fifth longer or shorter, is news; anything less is not
+  const same = (a, b) => (a && a.label) === (b && b.label) && (!a || !a.minutes || !b.minutes || Math.abs(a.minutes - b.minutes) / b.minutes < 0.2);
+  A.reliefLast = auction().winner;
+  const relief = e => { const r = auction(), w = r.winner; if (same(w, A.reliefLast)) return; A.reliefLast = w;
     bus.emit('relief.planned', { winner: w && w.label, why: w && w.why, declined: r.bids.filter(b => b.decline).map(b => b.agent + ': ' + b.decline) }, { by: 'relief', cause: e, text: w ? `Relief to Mandurriao: ${w.label} (${w.why})` : 'No relief asset can cross now' }); };
-  bus.on('bridge.closed', relief, 'relief'); bus.on('quake.felt', e => { if (e.data.mmi >= 7) relief(e); }, 'relief');
+  bus.on('city.settled', relief, 'relief');   // after the Router: the convoy bids with the routes as they now are
 
   // ---- Evacuation: strong shaking -> advise people out to open spaces; dense crowds -> point to the next open space
   bus.on('quake.felt', e => { if (e.data.mmi < 7.5) return; bus.emit('evac.advised', { peis: e.data.peis }, { by: 'evacuation', cause: e, text: `Intensity ${e.data.peis}: people should leave buildings for open spaces once the shaking stops ("evacuate" walks them there)` }); }, 'evacuation');

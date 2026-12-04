@@ -5,6 +5,9 @@
 //     no tool returned, and the deterministic briefing is shown instead.
 // Briefings carry the provenance of every line: Live, Historical, Estimated, Illustrative or Simulation.
 
+import { SCENARIOS } from './superAgents.js';
+import { ROSTER } from './roster.js';
+
 const NUM = /-?\d+(?:\.\d+)?/g;
 const FIXN = { 'green+': 'More green time', enforcer: 'A traffic enforcer', contra: 'Contraflow', steer: 'Steering routes away' };
 const ROMAN = ['0', 'I', 'II', 'III', 'IV', 'V', 'VI', 'VII', 'VIII', 'IX', 'X'];
@@ -24,6 +27,14 @@ export function parseIntent(text) {
   if (/^(activity|events?|what happened|what('s| is) happening|log)\b/.test(s)) return { kind: 'activity' };
   if (/\b(what (have )?you learn\w*|learned|learnt|memory)\b/.test(s)) return { kind: 'learned' };
   if ((m = s.match(/^autopilot\s*(on|off)?$/))) return { kind: 'autopilot', on: m[1] !== 'off' };
+  if ((m = s.match(/^(?:go ?to|fly to)\s+(.+)$/))) return { kind: 'goto', place: m[1] };
+  if (/^(plan|prepare|playbook|get ready)\b/.test(s)) return { kind: 'plan', scenario: /quake|earthquake|lindol|1948/.test(s) ? 'earthquake' : /typhoon|bagyo|storm|signal/.test(s) ? 'typhoon' : /flood|rain|baha|ulan/.test(s) ? 'flood' : 'typhoon' };
+  if (/\b(forecast|next hours|what happens next|timeline)\b/.test(s)) return { kind: 'forecast' };
+  if (/\b(risk|most affected|worst (hit|district))\b/.test(s)) return { kind: 'risk' };
+  if (/\b(bulletin|advisory|alert level|alert)\b/.test(s)) return { kind: 'bulletin' };
+  if (/\b(ambulances?|responders?|hospitals?|fire ?trucks?|fire station)\b/.test(s)) return { kind: 'responders' };
+  if (/^(agents|team|who is working|the team)\b/.test(s)) return { kind: 'agents' };
+  if (/^(check|critic|double.?check|what am i missing|what did (we|you) miss)/.test(s)) return { kind: 'check' };
   if ((m = s.match(/^(?:why|explain)\s+(.+)$/))) return { kind: 'why', what: m[1] };
   const preset = /\b1948\b|lady caycay/.test(s) ? '1948' : /west panay|\bfault\b/.test(s) ? 'wpf' : /\bthrust\b/.test(s) ? 'thrust' : undefined;
   if ((m = s.match(/\b(?:m|mag(?:nitude)?\s*)(\d(?:\.\d)?)\b.*\b(?:quake|earthquake|lindol)\b|\b(?:quake|earthquake|lindol)\b.*\b(?:m|mag(?:nitude)?\s*)(\d(?:\.\d)?)\b/)))
@@ -54,6 +65,12 @@ export class Commander {
 
   call(name, args) { const t = this.tools[name]; if (!t) return { value: null, note: `no tool ${name}` }; const r = t.run(args || {}); this.history.push({ tool: name, args, result: r }); return r; }
 
+  // several bridges closing (or reopening) for the same reason read as one line
+  group(C) { const out = [], seen = new Map();
+    for (const e of C) { const key = /^bridge\./.test(e.type) ? e.type + '@' + e.cause : null;
+      if (key && seen.has(key)) { const g = seen.get(key); g.names.push(e.data.name); g.text = `${g.names.length} bridges ${e.type === 'bridge.closed' ? 'closed' : 'reopened'}: ${[...new Set(g.names)].join(', ')}`; continue; }
+      const g = { e, text: e.text, names: key ? [e.data.name] : [] }; if (key) seen.set(key, g); out.push(g); }
+    return out; }
   // how far to indent an event: its ancestors below `from` (or all of them), not counting the internal scenario.set hop
   shown(e, from = null) { const ch = this.bus.chain(e.id); let i = from ? ch.findIndex(x => x.id === from) : 0; if (i < 0) i = 0; return ch.slice(i + (from ? 1 : 0), -1).filter(x => x.type !== 'scenario.set').length + (from ? 1 : 0); }
   async ask(text, opts = {}) {   // opts.at: [x, z] the place the person is looking at (for "evacuate")
@@ -66,7 +83,7 @@ export class Commander {
     const b = this.brief(intent, opts); this.cause = null;
     if (learnedLine) b.lines.unshift({ text: learnedLine, provenance: 'Simulation' });
     if (req && !['activity', 'learned'].includes(intent.kind)) { const C = this.bus.consequences(req.id).filter(e => e.type !== 'scenario.set' && e.text); b.chain = C.map(e => ({ type: e.type, by: e.by, text: e.text, level: e.level }));
-      for (const e of C.slice(0, 14)) b.lines.push({ text: `${'↳ '.repeat(Math.min(3, this.shown(e, req.id)))}${e.by}: ${e.text}`, provenance: e.provenance || 'Simulation', chain: true });
+      for (const g of this.group(C).slice(0, 18)) { const lv = Math.min(3, this.shown(g.e, req.id)); b.lines.push({ text: `${'↳ '.repeat(lv)}${g.e.by}: ${g.text}`, provenance: g.e.provenance || 'Simulation', chain: true, level: lv, by: g.e.by }); }
       b.toolResults.chain = C.map(e => e.text); }
     if (!this.llm) return b;
     try { // the LLM may rephrase the briefing from the SAME tool results, nothing more
@@ -233,7 +250,7 @@ export class Commander {
         break; }
       case 'reset': { act.setInputs && act.setInputs({ quake_mag: 0, rain_mmph: 0, rain_hours: 2, tide_m: 0.77, wind_kt: 8, grid_ok: true }); title = 'Back to normal'; L('All scenario inputs reset.', 'Simulation'); break; }
       case 'activity': { title = 'Activity'; const E = this.bus ? this.bus.recent(40).filter(e => e.text && e.type !== 'scenario.set').slice(0, 18).reverse() : [];   // oldest first, so each chain reads downwards
-        if (!E.length) L('Nothing has happened yet.', 'Simulation'); for (const e of E) L(`${'↳ '.repeat(Math.min(3, this.shown(e)))}${e.by}: ${e.text}`, e.provenance || 'Simulation');
+        if (!E.length) L('Nothing has happened yet.', 'Simulation'); for (const e of E) { const lv = Math.min(3, this.shown(e)); lines.push({ text: `${'↳ '.repeat(lv)}${e.by}: ${e.text}`, provenance: e.provenance || 'Simulation', chain: true, level: lv, by: e.by }); }
         res.activity = { value: E.map(e => e.text) }; break; }
       case 'learned': { title = 'What I have learned'; const S = this.learner ? this.learner.summary() : null;
         if (!S || !S.tests && !S.phrases) { L('Nothing yet: I learn from every fix I test or apply, and from requests I first did not understand.', 'Simulation'); break; }
@@ -244,8 +261,41 @@ export class Commander {
         res.learned = { value: S }; break; }
       case 'autopilot': { title = 'Autopilot ' + (intent.on ? 'on' : 'off'); if (this.agents) this.agents.autopilot = intent.on;
         L(intent.on ? 'The Traffic Doctor will test and apply fixes on its own when a queue lasts 20 s, at most once every 90 s, and learn from the outcome.' : 'The Traffic Doctor acts only when asked ("fix bottleneck").', 'Simulation'); break; }
+      case 'plan': { const Sc = SCENARIOS[intent.scenario]; title = 'Plan: ' + intent.scenario;
+        if (!this.agents || !this.agents.plan) { L('The Planner is not running.', 'Simulation'); break; }
+        act.setInputs && act.setInputs(Sc.inputs(W)); L(`Scenario applied: ${Sc.label}. Say "reset" to go back.`, Sc.provenance);
+        const steps = this.agents.plan(this.cause); res.plan = { value: steps };
+        steps.forEach((st, i) => L(`${i + 1}. ${st.phase}: ${st.text} (${st.agent})`, 'Simulation'));
+        for (const a of this.agents.responderArcs(this.agents.responders())) arcs.push(a);
+        break; }
+      case 'forecast': { title = 'Forecast'; const f = this.agents && this.agents.forecast ? this.agents.forecast() : null;
+        if (!f) { L('No rain above what the drains take (12 mm/h), so nothing to forecast. Try "rain 40 mm for 2 h" first.', 'Estimated'); break; }
+        res.forecast = { value: { first: f.first, peak: f.peak, clear: f.clear } };
+        L(`Rain ${f.R} mm/h for ${f.H} h, tide ${f.tide} m, ${f.pumps} pumping stations running.`, 'Estimated');
+        L(this.agents.forecastText(f) + '.', 'Estimated');
+        for (const q of f.pts.filter(q => Number.isInteger(q.h) && (!f.clear || q.h <= f.clear.h))) L(`${q.h} h: level ${q.F}; ${q.closed} km impassable, ${q.noLight} km closed to light vehicles, ${q.slow} km slower.`, 'Estimated');
+        break; }
+      case 'risk': { title = 'Risk by district'; const R = this.agents && this.agents.risk ? this.agents.risk() : [];
+        res.risk = { value: R.map(r => ({ district: r.district, score: r.score })) };
+        for (const r of R) L(`${r.district}: ${r.score} of 100${r.why.length ? ' — ' + r.why.join(', ') : ''}.`, 'Estimated');
+        L('Index from flooded streets, building damage, responder access and power (prototype weights).', 'Estimated'); break; }
+      case 'bulletin': { const a = this.agents && this.agents.advisory ? this.agents.advisory() : null; title = a ? 'Public bulletin: ' + a.name : 'Public bulletin';
+        if (a) { res.bulletin = { value: a.lines }; for (const t of a.lines) L(t, 'Simulation'); } break; }
+      case 'responders': { title = 'Ambulances and fire trucks'; const R = this.agents && this.agents.responders ? this.agents.responders() : [];
+        res.responders = { value: R.map(o => ({ from: o.name, to: o.to.map(t => ({ district: t.district, min: t.min, normal: t.normal })) })) };
+        for (const o of R) L(`${o.name} (${o.kind}): ${o.to.map(t => `${t.district} ${t.min === null ? 'no road' : t.min + ' min'}${t.state === 'slow' ? ` (normally ${t.normal})` : ''}`).join(', ')}.`, 'Simulation');
+        if (R.length) { for (const a of this.agents.responderArcs(R)) arcs.push(a); L('Travel times from the router, with the live traffic and every closure. Green: normal; orange: much slower; red: no road.', 'Simulation'); }
+        else L('No hospital or fire station in the map data.', 'Simulation');
+        break; }
+      case 'check': { title = 'Critic'; const flags = this.agents && this.agents.check ? this.agents.check() : [];
+        res.check = { value: flags.map(f => f.text) };
+        if (!flags.length) L('Nothing to flag: the agents agree and no action stands out.', 'Simulation');
+        for (const f of flags) { L(f.text + '.', 'Estimated'); if (f.action) L('→ ' + f.action + '.', 'Estimated'); } break; }
+      case 'agents': { title = 'The SuperAI team'; const E = this.bus ? this.bus.recent(400) : [];
+        for (const a of ROSTER) { const mine = E.filter(e => e.by === a.id && e.text); L(`${a.name}: ${a.role}. ${mine.length ? `${mine.length} recent actions; last: ${mine[0].text}` : 'Nothing yet.'}`, 'Simulation'); }
+        break; }
       case 'why': case 'goto': return Commander.prototype.brief.call({ ...this, world: null, call: this.call.bind(this) }, intent, opts);
-      default: title = 'Not understood'; L('Try: "1948 earthquake", "M6.5 quake", "rain 50 mm for 3 h", "grid down", "EV status", "fix bottleneck", "relief", "evacuate", "status Diversion", "why flood level", "activity", "what have you learned".', 'Simulation');
+      default: title = 'Not understood'; L('Try: "1948 earthquake", "M6.5 quake", "rain 50 mm for 3 h", "grid down", "EV status", "fix bottleneck", "relief", "evacuate", "status Diversion", "why flood level", "plan typhoon", "forecast", "risk", "bulletin", "ambulances", "check", "agents", "activity", "what have you learned".', 'Simulation');
         if (this.learner) L('If you say it another way next, I will remember what you meant.', 'Simulation');
     }
     const toolResults = Object.fromEntries(Object.entries(res).map(([k, v]) => [k, v && v.value]));

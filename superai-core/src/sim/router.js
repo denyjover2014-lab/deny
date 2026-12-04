@@ -5,7 +5,7 @@
 export class Router {
   constructor(net, destLinks) {
     this.net = net; this.dest = destLinks.slice(); const nL = net.links.length, K = this.dest.length;
-    this.cost = new Float32Array(nL); this.dist = new Float32Array(K * nL); this.next = 0; this.refreshed = 0;
+    this.cost = new Float32Array(nL); this.speed = new Float32Array(nL); this.dist = new Float32Array(K * nL); this.next = 0; this.refreshed = 0;
     this.pred = net.links.map(L => net.nodes.get(L.from).inn);   // links that can lead into L
     this.setFreeFlow(); for (let k = 0; k < K; k++) this.tree(k);
   }
@@ -15,11 +15,13 @@ export class Router {
     const n = this.net.nodes.get(L.to), extra = n.signal ? 15 : n.inn.length > 2 ? 3 : 0;
     return (L.len / Math.max(0.5, speed * Math.max(0.05, L.capacity)) + extra) * (1 + 2 * (L.avoid || 0));   // avoid: the AI steering traffic away
   }
-  setFreeFlow() { for (const L of this.net.links) this.cost[L.idx] = this.linkCost(L, L.vmax); }
+  setFreeFlow() { for (const L of this.net.links) { this.speed[L.idx] = L.vmax; this.cost[L.idx] = this.linkCost(L, L.vmax); } }
+  // costs again from the last known speeds and the links' CURRENT capacity (a closure, a flooded street, a fix)
+  recost() { for (const L of this.net.links) this.cost[L.idx] = this.linkCost(L, this.speed[L.idx] || L.vmax); }
   // stats: [{idx, meanV, n}] from the engine; links nobody is on keep their free-flow speed
   setMeasured(stats) {
-    for (const L of this.net.links) this.cost[L.idx] = this.linkCost(L, L.vmax);
-    for (const s of stats) if (s.n > 0 && s.meanV !== null) { const L = this.net.links[s.idx]; this.cost[s.idx] = this.linkCost(L, Math.min(L.vmax, Math.max(0.5, s.meanV))); }
+    for (const L of this.net.links) { this.speed[L.idx] = L.vmax; this.cost[L.idx] = this.linkCost(L, L.vmax); }
+    for (const s of stats) if (s.n > 0 && s.meanV !== null) { const L = this.net.links[s.idx], v = Math.min(L.vmax, Math.max(0.5, s.meanV)); this.speed[s.idx] = v; this.cost[s.idx] = this.linkCost(L, v); }
   }
   // reverse Dijkstra from destination k: dist = time from the START of a link to the end of the destination link
   tree(k) {
@@ -35,7 +37,7 @@ export class Router {
     this.refreshed++;
   }
   refreshOne() { const k = this.next; this.next = (this.next + 1) % this.dest.length; this.tree(k); return k; }
-  refreshAll() { for (let k = 0; k < this.dest.length; k++) this.tree(k); }
+  refreshAll() { this.recost(); for (let k = 0; k < this.dest.length; k++) this.tree(k); }
   timeTo(k, l) { return this.dist[k * this.net.links.length + l]; }
   // best exit from the end of link l towards destination k, or -1 if none reaches it
   nextHop(k, l) {

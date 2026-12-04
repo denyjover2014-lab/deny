@@ -11,8 +11,11 @@ import { Commander, ollamaLLM } from './commander.js';
 import { EventBus } from './events.js';
 import { Learner } from './learner.js';
 import { wireAgents } from './agents.js';
+import { wireSuperAgents } from './superAgents.js';
 
 let world, mesh, router, demand, tools, commander, agents, learner, places = [], stats = [], crowd = [], liveState = null, llm = null, simT = 0, memT = 0;
+// events whose details the page draws: the alert badge, the risk bars, the responder arcs
+const PAGE_DATA = new Set(['advisory.issued', 'risk.updated', 'responders.reach', 'plan.made']);
 const bus = new EventBus(); bus.clock = () => simT;
 const board = new Blackboard(), applied = new Map();
 
@@ -23,9 +26,10 @@ function init({ city, capacity = 3000, memory = null }) {
   tools = makeTools({ world, mesh, getStats: () => stats, getState: () => liveState, router, demand, capacity, evacBottlenecks: () => crowd });
   learner = new Learner(memory);
   agents = wireAgents({ bus, mesh, world, router, demand, tools, actions, learner, getState: () => liveState, getStats: () => stats, capacity, seconds: 30 });
+  wireSuperAgents({ bus, mesh, world, router, tools, A: agents });   // forecaster, responders, risk, critic, advisory, planner
   commander = new Commander({ tools, mesh, actions, world, bus, learner, agents });
   // every event goes to the page (activity feed, toasts for what the agents did on their own); memory is saved there
-  bus.on('*', e => { postMessage({ type: 'event', e: { id: e.id, type: e.type, by: e.by, text: e.text, cause: e.cause, depth: e.depth, t: Math.round(e.t), provenance: e.provenance } });
+  bus.on('*', e => { postMessage({ type: 'event', e: { id: e.id, type: e.type, by: e.by, text: e.text, cause: e.cause, depth: e.depth, t: Math.round(e.t), provenance: e.provenance, data: PAGE_DATA.has(e.type) ? e.data : undefined } });
     if (learner.dirty && Date.now() - memT > 2000) { memT = Date.now(); postMessage({ type: 'memory', memory: learner.export() }); } }, 'page');
   places = placeList();
   postMessage({ type: 'mesh', nodes: meshView() });

@@ -26,10 +26,27 @@ export function contractNet(task, agents, ctx) {
 
 // ---- relief assets (CDRRMO road convoy, PAF helicopter, PN boat): each knows its own limits
 const dist = (a, b) => Math.hypot(a.x - b.x, a.z - b.z);
+// road time (s) from task.from to task.to by the live router: null when no road is open, undefined when it cannot tell
+// (no router, or no routed destination near task.to)
+const near = new WeakMap();
+export function roadTime(task, ctx) {
+  const w = ctx.world, r = ctx.router; if (!r || !w || !w.dests || !w.net) return undefined;
+  let c = near.get(w); if (!c) near.set(w, c = new Map()); const key = task.from.x + ',' + task.from.z + '>' + task.to.x + ',' + task.to.z;
+  if (!c.has(key)) { const p = { x: 0, z: 0, yaw: 0 }; let from = -1, bd = Infinity;
+    for (const L of w.net.links) { if (L.lanes < 1) continue; w.net.place(L, L.len / 2, 0, p); const d = (p.x - task.from.x) ** 2 + (p.z - task.from.z) ** 2; if (d < bd) { bd = d; from = L.idx; } }
+    const k = w.dests.map((d, k) => ({ k, d: Math.hypot(d.x - task.to.x, d.z - task.to.z) })).sort((a, b) => a.d - b.d).find(o => o.d < 800);
+    c.set(key, k && from >= 0 ? { from, k: k.k } : null); }
+  const o = c.get(key); if (!o) return undefined; const t = r.timeTo(o.k, o.from); return Number.isFinite(t) ? t : null;
+}
 
 export function reliefAgents(world) {
   return [
     { id: 'convoy', label: 'CDRRMO road convoy', bid(task, ctx) {
+      // with the live router: is there an open road, and how long is it around every closure?
+      const road = roadTime(task, ctx);
+      if (road !== undefined) { if (road === null) return { decline: 'no open road: the router finds every route closed' };
+        const min = road / 60 * 1.3;   // a loaded convoy is slower than the traffic the router measures
+        return { cost: min, why: `by road, about ${Math.round(min)} min around the closures`, minutes: Math.round(min) }; }
       const bridge = ctx.mesh.get('bridge_cap'); if (task.crossesRiver && bridge <= 0) return { decline: 'every river bridge is closed (best capacity 0)' };
       const speed = 8 * Math.max(0.2, task.crossesRiver ? bridge : 1);   // m/s
       return { cost: dist(task.from, task.to) * 1.4 / speed / 60, why: `by road at about ${Math.round(speed * 3.6)} km/h` }; } },

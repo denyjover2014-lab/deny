@@ -64,3 +64,48 @@ kbd { font: 11px ui-monospace, monospace; border: 1px solid var(--line); border-
   #kpis span:nth-child(n+3) { display: none; }
   #dock { border-left: 0; border-top: 1px solid var(--line); }
 }
+
+/* ---- SuperAI look: brand mark, alert badge, the agent team, district risk, chains and plans ---- */
+:root { --sense: #22d3ee; --think: #b197fc; --act: #69db7c; }
+#top { background: linear-gradient(90deg, rgba(14, 58, 68, .95), var(--panel) 40%); box-shadow: 0 1px 0 rgba(34, 211, 238, .18); }
+#top .brand { display: flex; align-items: center; gap: 8px; }
+.glyph { width: 16px; height: 16px; border-radius: 50%; background: conic-gradient(var(--sense), var(--think), var(--act), var(--sense)); box-shadow: 0 0 12px rgba(34, 211, 238, .6); animation: spin 8s linear infinite; }
+@keyframes spin { to { transform: rotate(1turn); } }
+#alert { font-weight: 700; letter-spacing: .3px; border-radius: 999px; padding: 3px 12px; color: #fff; background: #2f9e44; border-color: transparent; }
+#alert[data-level="1"] { background: #fab005; color: #1b1300; }
+#alert[data-level="2"] { background: #f76707; }
+#alert[data-level="3"] { background: #e03131; animation: alarm 1.6s ease-in-out infinite; }
+@keyframes alarm { 50% { box-shadow: 0 0 0 6px rgba(224, 49, 49, .25); } }
+
+#dock h3 { margin: 14px 0 6px; font-size: 12px; text-transform: uppercase; letter-spacing: .6px; color: var(--muted); }
+#dock h3 small { text-transform: none; letter-spacing: 0; font-weight: 400; }
+.bulletin { border-left: 4px solid #2f9e44; background: rgba(47, 158, 68, .1); border-radius: 8px; padding: 8px 10px; }
+.bulletin[data-level="1"] { border-color: #fab005; background: rgba(250, 176, 5, .1); }
+.bulletin[data-level="2"] { border-color: #f76707; background: rgba(247, 103, 7, .12); }
+.bulletin[data-level="3"] { border-color: #e03131; background: rgba(224, 49, 49, .14); }
+.bulletin b { font-size: 14px; } .bulletin p { margin: 4px 0; } .bulletin small { color: var(--muted); font-size: 10px; }
+
+.risk .bar { display: grid; grid-template-columns: 88px 1fr 28px; align-items: center; gap: 8px; padding: 2px 0; }
+.risk .bar i { height: 8px; border-radius: 4px; background: linear-gradient(90deg, var(--c) var(--w), #1b2633 var(--w)); }
+.risk .bar b { text-align: right; font-variant-numeric: tabular-nums; }
+
+.agents { display: grid; grid-template-columns: 1fr 1fr; gap: 6px; }
+.agent { border: 1px solid var(--line); border-top: 2px solid var(--act); border-radius: 8px; padding: 6px 8px; background: rgba(27, 38, 51, .6); min-width: 0; }
+.agent[data-g="sense"] { border-top-color: var(--sense); } .agent[data-g="think"] { border-top-color: var(--think); }
+.agent .hd { display: flex; align-items: center; gap: 6px; } .agent .hd small { margin-left: auto; color: var(--muted); }
+.agent p { margin: 2px 0; color: var(--muted); font-size: 11px; }
+.agent q { display: -webkit-box; -webkit-line-clamp: 3; -webkit-box-orient: vertical; overflow: hidden; font-size: 11px; quotes: none; }
+.agent > small { color: var(--muted); font-size: 10px; }
+.dot { width: 8px; height: 8px; border-radius: 50%; background: #3b4a5c; flex: none; }
+.dot.live { background: var(--act); box-shadow: 0 0 0 0 rgba(105, 219, 124, .7); animation: pulse 1.4s ease-out infinite; }
+@keyframes pulse { to { box-shadow: 0 0 0 8px rgba(105, 219, 124, 0); } }
+
+#dock .line.chain { padding: 4px 0 4px 8px; border-bottom: 0; border-left: 2px solid var(--line); margin-left: calc(var(--lv) * 14px); }
+.who { flex: none; font-size: 10px; font-weight: 700; padding: 1px 6px; border-radius: 999px; color: #0b1118; background: var(--act); }
+.who[data-g="sense"] { background: var(--sense); } .who[data-g="think"] { background: var(--think); }
+#dock .line.step { align-items: baseline; }
+.step .num { flex: none; width: 18px; height: 18px; border-radius: 50%; background: #1b2633; border: 1px solid var(--line); text-align: center; font-size: 11px; line-height: 16px; }
+.phase { flex: none; font-size: 10px; font-weight: 700; text-transform: uppercase; padding: 1px 6px; border-radius: 4px; background: #e03131; color: #fff; }
+.phase[data-p="Next hours"] { background: #f76707; } .phase[data-p="After"] { background: #1c7ed6; }
+@media (prefers-reduced-motion: reduce) { .glyph, #alert, .dot.live { animation: none; } }
+@media (max-width: 760px) { .agents { grid-template-columns: 1fr; } }
